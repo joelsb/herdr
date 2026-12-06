@@ -214,14 +214,19 @@ fn write_batch(
     Ok(())
 }
 
-fn write_frame(
+fn write_frame(writer: &mut impl io::Write, frame: &[u8], stopped: &AtomicBool) -> io::Result<()> {
+    write_frame_within(writer, frame, stopped, WRITE_TIMEOUT)
+}
+
+fn write_frame_within(
     writer: &mut impl io::Write,
     mut frame: &[u8],
     stopped: &AtomicBool,
+    write_timeout: Duration,
 ) -> io::Result<()> {
-    let deadline = Instant::now() + WRITE_TIMEOUT;
-    #[cfg(windows)]
-    let mut deadline = deadline;
+    // The timeout bounds a stall, not the whole frame: a large clipboard image over a slow
+    // link legitimately takes longer than `write_timeout` while the peer keeps reading.
+    let mut deadline = Instant::now() + write_timeout;
     while !frame.is_empty() && !stopped.load(Ordering::Acquire) {
         // Match interprocess's 512-byte pipe buffer hint: larger nonblocking Windows
         // writes can make no progress when the peer polls instead of blocking on read.
@@ -233,10 +238,7 @@ fn write_frame(
             Ok(0) => {}
             Ok(written) => {
                 frame = &frame[written..];
-                #[cfg(windows)]
-                {
-                    deadline = Instant::now() + WRITE_TIMEOUT;
-                }
+                deadline = Instant::now() + write_timeout;
                 continue;
             }
             Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
@@ -432,6 +434,59 @@ mod tests {
         write_frame(&mut writer, b"first frame", &AtomicBool::new(false)).unwrap();
         write_frame(&mut writer, b"second frame", &AtomicBool::new(false)).unwrap();
         assert_eq!(writer.0, b"first framesecond frame");
+    }
+
+    #[test]
+    fn a_slow_peer_that_keeps_reading_does_not_time_out_a_large_frame() {
+        // A large clipboard image over a slow SSH link takes longer than the write timeout in
+        // total, but the peer accepts bytes well within it every time.
+        // Like a full nonblocking socket: would-block until the peer drains, then a few bytes.
+        struct SlowWriter(Vec<u8>, Instant);
+        impl io::Write for SlowWriter {
+            fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+                if self.1.elapsed() < Duration::from_millis(20) {
+                    return Err(io::ErrorKind::WouldBlock.into());
+                }
+                self.1 = Instant::now();
+                let count = bytes.len().min(4);
+                self.0.extend_from_slice(&bytes[..count]);
+                Ok(count)
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        let frame = [b'x'; 64];
+        let mut writer = SlowWriter(Vec::new(), Instant::now());
+        write_frame_within(
+            &mut writer,
+            &frame,
+            &AtomicBool::new(false),
+            Duration::from_millis(100),
+        )
+        .expect("progress within the timeout must keep the write alive");
+        assert_eq!(writer.0, frame);
+    }
+
+    #[test]
+    fn a_peer_that_stops_reading_still_times_out() {
+        struct StalledWriter;
+        impl io::Write for StalledWriter {
+            fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+                Err(io::ErrorKind::WouldBlock.into())
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        let error = write_frame_within(
+            &mut StalledWriter,
+            b"input",
+            &AtomicBool::new(false),
+            Duration::from_millis(50),
+        )
+        .unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
     }
 
     #[test]
