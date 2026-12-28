@@ -68,6 +68,7 @@ mod thread_spawn;
 mod ui;
 mod update;
 mod workspace;
+mod workspace_wait;
 mod worktree;
 
 const DEFAULT_CONFIG: &str = r##"# herdr configuration

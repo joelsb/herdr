@@ -92,14 +92,19 @@ pub(crate) fn render_collapsed_sidebar(
             &format!("{:<2}", index + 1),
             number_style,
         );
-        let status = workspace.agent_status;
+        let indicator = super::super::workspace_wait::workspace_indicator(
+            workspace,
+            workspace.agent_status,
+            config.status_indicators,
+            palette,
+        );
         put_text(
             buffer,
             rect.x.saturating_add(2),
             rect.y,
             rect.width.saturating_sub(2),
-            status_icon(status, config.status_indicators),
-            Style::default().fg(status_color(status, palette)),
+            indicator.0,
+            Style::default().fg(indicator.1),
         );
         hits.workspaces.push(WorkspaceHit {
             rect,
@@ -107,6 +112,7 @@ pub(crate) fn render_collapsed_sidebar(
             workspace_id: workspace.workspace_id.clone(),
             indented: false,
             group_toggle: None,
+            wait_group: false,
         });
     }
 
@@ -226,7 +232,12 @@ pub(crate) fn render_sidebar(
             .add_modifier(Modifier::BOLD),
     );
 
-    let entries = workspace_entries(snapshot, state.collapsed_groups);
+    let mut entries = super::super::workspace_wait::group_entries(snapshot);
+    let waiting = entries.len();
+    entries.extend(super::super::workspace_wait::remaining_entries(
+        snapshot,
+        state.collapsed_groups,
+    ));
     let body = Rect::new(
         workspace_area.x,
         workspace_area.y.saturating_add(WORKSPACE_HEADER_ROWS),
@@ -238,7 +249,9 @@ pub(crate) fn render_sidebar(
     hits.workspace_body = body;
     let row_heights = entries
         .iter()
-        .map(|entry| {
+        .enumerate()
+        .map(|(position, entry)| {
+            let header = u16::from(position == 0 && entry.wait_group);
             snapshot
                 .workspaces
                 .get(entry.index)
@@ -246,23 +259,27 @@ pub(crate) fn render_sidebar(
                     workspace_rows(
                         workspace,
                         displayed_workspace_status(snapshot, workspace, state.collapsed_groups),
-                        entry.indented,
+                        entry,
+                        workspace.focused,
                         &config.spaces,
                     )
                     .len()
-                    .max(1)
-                    .min(u16::MAX as usize) as u16
+                    .clamp(1, u16::MAX as usize - 1) as u16
                 })
                 .unwrap_or(1)
+                + header
         })
         .collect::<Vec<_>>();
     let gaps = entries
         .iter()
         .enumerate()
         .map(|(index, _)| {
-            entries
-                .get(index + 1)
-                .map_or(0, |next| u16::from(!next.indented) * config.spaces.row_gap)
+            let Some(next) = entries.get(index + 1) else {
+                return 0;
+            };
+            let gap = u16::from(!next.indented) * config.spaces.row_gap;
+            // Nothing else marks where the waiting group ends.
+            gap.max(u16::from(index + 1 == waiting))
         })
         .collect::<Vec<_>>();
     let mut metrics = super::scroll::list_scroll_metrics(
@@ -304,10 +321,21 @@ pub(crate) fn render_sidebar(
             continue;
         };
         let status = displayed_workspace_status(snapshot, workspace, state.collapsed_groups);
-        let rows = workspace_rows(workspace, status, entry.indented, &config.spaces);
-        let row_height = (rows.len().max(1).min(u16::MAX as usize) as u16).min(body.height);
-        if y.saturating_add(row_height) > body.bottom() {
+        let rows = workspace_rows(workspace, status, entry, workspace.focused, &config.spaces);
+        let header = u16::from(entry_position == 0 && entry.wait_group);
+        let row_height = (rows.len().max(1).min(u16::MAX as usize) as u16)
+            .min(body.height.saturating_sub(header));
+        if y.saturating_add(header + row_height) > body.bottom() {
             break;
+        }
+        if header > 0 {
+            super::super::workspace_wait::render_group_header(
+                buffer,
+                Rect::new(body.x, y, content_width, 1),
+                waiting,
+                palette,
+            );
+            y += header;
         }
         let rect = Rect::new(body.x, y, content_width, row_height);
         let selected = state.selected_workspace_id.is_some_and(|target| {
@@ -324,9 +352,14 @@ pub(crate) fn render_sidebar(
         render_workspace_rows(
             buffer,
             rect,
-            status,
-            config.status_indicators,
+            super::super::workspace_wait::workspace_indicator(
+                workspace,
+                status,
+                config.status_indicators,
+                palette,
+            ),
             entry,
+            None,
             rows,
             workspace.focused,
             selected,
@@ -334,24 +367,27 @@ pub(crate) fn render_sidebar(
             dragged,
             palette,
         );
-        let group_toggle = render_parent_group_toggle(
-            buffer,
-            rect,
-            snapshot,
-            entry.index,
-            state.collapsed_groups,
-            palette,
-        );
+        let group_toggle = (!entry.wait_group)
+            .then(|| {
+                render_parent_group_toggle(
+                    buffer,
+                    rect,
+                    snapshot,
+                    entry.index,
+                    state.collapsed_groups,
+                    palette,
+                )
+            })
+            .flatten();
         hits.workspaces.push(WorkspaceHit {
             rect,
             endpoint_id: ClientEndpointId::Local,
             workspace_id: workspace.workspace_id.clone(),
             indented: entry.indented,
             group_toggle,
+            wait_group: entry.wait_group,
         });
-        let gap = entries
-            .get(entry_position + 1)
-            .map_or(0, |next| u16::from(!next.indented) * config.spaces.row_gap);
+        let gap = gaps.get(entry_position).copied().unwrap_or(0);
         y = y.saturating_add(row_height + gap);
     }
 
@@ -494,6 +530,7 @@ pub(crate) fn workspace_entries(
                 index,
                 indented: false,
                 last_child: false,
+                wait_group: false,
             });
             continue;
         };
@@ -513,6 +550,7 @@ pub(crate) fn workspace_entries(
                 index: parent,
                 indented: false,
                 last_child: false,
+                wait_group: false,
             });
         }
         if collapsed_groups.contains(&worktree.key) {
@@ -528,6 +566,7 @@ pub(crate) fn workspace_entries(
                     index: active,
                     indented: true,
                     last_child: true,
+                    wait_group: false,
                 });
             }
             continue;
@@ -547,6 +586,7 @@ pub(crate) fn workspace_entries(
                 index: *child,
                 indented: true,
                 last_child: child_index + 1 == children.len(),
+                wait_group: false,
             });
         }
     }
@@ -663,9 +703,11 @@ pub(in crate::client::shell) fn displayed_workspace_status(
 pub(in crate::client::shell) fn workspace_rows(
     workspace: &ClientShellWorkspace,
     status: crate::api::schema::AgentStatus,
-    indented: bool,
+    entry: &WorkspaceEntry,
+    focused: bool,
     config: &SpacesSidebarConfig,
 ) -> Vec<Vec<crate::ui::ResolvedToken>> {
+    let indented = entry.indented;
     let label = if indented && !workspace.custom_label {
         workspace
             .branch
@@ -676,7 +718,7 @@ pub(in crate::client::shell) fn workspace_rows(
         &workspace.label
     };
     let token_values = workspace.tokens.iter().cloned().collect::<HashMap<_, _>>();
-    crate::ui::sidebar_space_rows(
+    let mut rows = crate::ui::sidebar_space_rows(
         config,
         crate::ui::SpaceTokenContext {
             workspace: label,
@@ -686,15 +728,17 @@ pub(in crate::client::shell) fn workspace_rows(
             tokens: &token_values,
             suppress_git_details: indented,
         },
-    )
+    );
+    super::super::workspace_wait::decorate_rows(workspace, entry, focused, &mut rows);
+    rows
 }
 
 pub(in crate::client::shell) fn render_workspace_rows(
     buffer: &mut Buffer,
     area: Rect,
-    status: crate::api::schema::AgentStatus,
-    indicators: crate::config::StatusIndicatorStyle,
+    (icon, icon_color): (&str, ratatui::style::Color),
     entry: &WorkspaceEntry,
+    machine: Option<&str>,
     rows: Vec<Vec<crate::ui::ResolvedToken>>,
     focused: bool,
     selected: bool,
@@ -733,6 +777,14 @@ pub(in crate::client::shell) fn render_workspace_rows(
         } else {
             x = x.saturating_add(3);
         }
+        let taken = machine.filter(|_| row_index == 0).map_or(0, |label| {
+            super::super::workspace_wait::render_machine_label(buffer, area, label, palette)
+        });
+        let width = area
+            .right()
+            .saturating_sub(2)
+            .saturating_sub(taken)
+            .saturating_sub(x);
         let highlighted = focused || dragged;
         let workspace_style = Style::default()
             .fg(if highlighted {
@@ -752,21 +804,15 @@ pub(in crate::client::shell) fn render_workspace_rows(
         });
         let spans = crate::ui::resolved_token_spans(
             row,
-            (
-                status_icon(status, indicators),
-                Style::default().fg(status_color(status, palette)),
-            ),
-            Style::default().fg(status_color(status, palette)),
+            (icon, Style::default().fg(icon_color)),
+            Style::default().fg(icon_color),
             workspace_style,
             secondary_style,
             Style::default().fg(palette.overlay1),
             palette,
-            area.right().saturating_sub(2).saturating_sub(x) as usize,
+            width as usize,
         );
-        Paragraph::new(Line::from(spans)).render(
-            Rect::new(x, y, area.right().saturating_sub(2).saturating_sub(x), 1),
-            buffer,
-        );
+        Paragraph::new(Line::from(spans)).render(Rect::new(x, y, width, 1), buffer);
     }
 
     let background = if selected {

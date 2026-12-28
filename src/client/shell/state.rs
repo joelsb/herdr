@@ -241,6 +241,7 @@ pub(super) struct WorkspaceHit {
     pub(super) workspace_id: String,
     pub(super) indented: bool,
     pub(super) group_toggle: Option<(Rect, String)>,
+    pub(super) wait_group: bool,
 }
 
 #[derive(Debug)]
@@ -306,6 +307,10 @@ pub(super) enum ClientRenameTarget {
     },
     Workspace {
         workspace_id: String,
+    },
+    WorkspaceWait {
+        workspace_id: String,
+        kind: crate::workspace_wait::WaitKind,
     },
     NewTab {
         workspace_id: String,
@@ -524,6 +529,10 @@ pub(super) enum ClientContextMenuAction {
     OpenWorktree,
     RemoveWorktree,
     ToggleGroup,
+    WaitOnMe,
+    WaitOnSomeone,
+    WaitForDate,
+    ClearWait,
     NewTab,
     RenamePane,
     ClearPaneName,
@@ -544,6 +553,7 @@ pub(super) enum ClientContextMenuTarget {
         has_worktree_children: bool,
         close_group: bool,
         collapsed: bool,
+        waiting: bool,
     },
     Tab {
         tab_id: String,
@@ -1001,6 +1011,8 @@ pub(super) struct WorkspaceEntry {
     pub(super) index: usize,
     pub(super) indented: bool,
     pub(super) last_child: bool,
+    /// Drawn in the "waiting on you" group rather than in the list.
+    pub(super) wait_group: bool,
 }
 
 impl ClientShellState {
@@ -1221,7 +1233,22 @@ impl ClientShellState {
             return;
         }
         let target = self.snapshot.as_deref().and_then(|snapshot| {
-            self.navigation_workspace_entries(snapshot)
+            // The scroll position counts drawn rows, so the waiting group comes first.
+            let collapsed_groups = self
+                .collapsed_groups_for_endpoint(&self.active_endpoint_id)
+                .cloned()
+                .unwrap_or_default();
+            let entries = if self.mobile_layout_active() {
+                self.navigation_workspace_entries(snapshot)
+            } else {
+                let mut entries = super::workspace_wait::group_entries(snapshot);
+                entries.extend(super::workspace_wait::remaining_entries(
+                    snapshot,
+                    &collapsed_groups,
+                ));
+                entries
+            };
+            entries
                 .iter()
                 .position(|entry| snapshot.workspaces[entry.index].workspace_id == workspace_id)
         });

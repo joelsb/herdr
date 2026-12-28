@@ -964,6 +964,8 @@ impl ClientShellState {
                     },
                 )
             }),
+            ClientRenameTarget::WorkspaceWait { workspace_id, kind } => (!trimmed.is_empty())
+                .then(|| super::workspace_wait::report_method(workspace_id, Some(kind), trimmed)),
             ClientRenameTarget::NewTab {
                 workspace_id,
                 default_name,

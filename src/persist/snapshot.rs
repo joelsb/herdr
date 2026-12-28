@@ -68,6 +68,8 @@ pub struct WorkspaceSnapshot {
     pub tabs: Vec<TabSnapshot>,
     #[serde(default)]
     pub active_tab: usize,
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub wait_tokens: HashMap<String, String>,
 }
 
 #[derive(Deserialize)]
@@ -175,6 +177,7 @@ impl From<LegacyWorkspaceSnapshot> for WorkspaceSnapshot {
             next_public_tab_number: 0,
             tabs: vec![tab],
             active_tab: 0,
+            wait_tokens: Default::default(),
         }
     }
 }
@@ -317,6 +320,7 @@ fn capture_workspace(
         next_public_tab_number: ws.next_public_tab_number,
         tabs,
         active_tab: ws.active_tab,
+        wait_tokens: crate::workspace_wait::persistent_tokens(&ws.metadata_tokens),
     }
 }
 
@@ -746,6 +750,7 @@ mod tests {
                     root_pane: Some(0),
                 }],
                 active_tab: 0,
+                wait_tokens: Default::default(),
             }],
             active: Some(0),
             selected: 0,
@@ -1447,6 +1452,7 @@ mod tests {
                     root_pane: Some(0),
                 }],
                 active_tab: 0,
+                wait_tokens: Default::default(),
             }],
             active: Some(0),
             selected: 0,

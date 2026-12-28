@@ -523,7 +523,9 @@ impl ClientShellState {
             .hits
             .workspaces
             .iter()
-            .filter(|hit| hit.endpoint_id == self.active_endpoint_id && !hit.indented)
+            .filter(|hit| {
+                hit.endpoint_id == self.active_endpoint_id && !hit.indented && !hit.wait_group
+            })
             .filter(|hit| {
                 hit.group_toggle.as_ref().is_none_or(|(_, key)| {
                     snapshot
@@ -549,7 +551,7 @@ impl ClientShellState {
             .workspaces
             .iter()
             .rev()
-            .find(|hit| hit.endpoint_id == self.active_endpoint_id)?;
+            .find(|hit| hit.endpoint_id == self.active_endpoint_id && !hit.wait_group)?;
         let last_position = entries.iter().position(|entry| {
             snapshot
                 .workspaces

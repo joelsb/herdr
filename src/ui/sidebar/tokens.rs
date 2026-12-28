@@ -46,6 +46,13 @@ impl ResolvedToken {
         Self { kind, style }
     }
 
+    pub(crate) fn text(value: String) -> Self {
+        Self::new(
+            ResolvedTokenKind::Custom(value),
+            SidebarTokenStyle::default(),
+        )
+    }
+
     #[cfg(test)]
     pub(super) fn unstyled(kind: ResolvedTokenKind) -> Self {
         Self::new(kind, SidebarTokenStyle::default())

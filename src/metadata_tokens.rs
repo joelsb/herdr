@@ -88,6 +88,14 @@ impl MetadataTokens {
             .collect()
     }
 
+    pub(crate) fn values_without_expiry(&self) -> HashMap<String, String> {
+        self.entries
+            .iter()
+            .filter(|(_, token)| token.expires_at.is_none())
+            .map(|(key, token)| (key.clone(), token.value.clone()))
+            .collect()
+    }
+
     pub(crate) fn next_expiry(&self) -> Option<Instant> {
         self.entries
             .values()

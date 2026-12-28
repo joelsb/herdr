@@ -36,6 +36,7 @@ mod state;
 mod surface_patch;
 mod text_editor;
 mod word_selection;
+mod workspace_wait;
 mod worktrees;
 use text_editor::TextEditor;
 use word_selection::ClientWordSelection;
@@ -51,6 +52,9 @@ pub(crate) use agent_sidebar::{render_agent_row, AgentRow};
 // projection directly.
 #[cfg(test)]
 pub(crate) use endpoint_agent_state::project_aggregate_status;
+// Fork contract test surface only: FORK.md F10 asserts where a click routes.
+#[cfg(test)]
+pub(crate) use endpoints::ClientEndpointFocusTarget;
 #[cfg(test)]
 pub(super) use surface_patch::apply_composed_surface_patch;
 pub(super) use surface_patch::{ClientComposedSurfacePatch, ClientPaneSurfacePatchOutcome};

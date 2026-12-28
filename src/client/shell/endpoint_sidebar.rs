@@ -151,6 +151,12 @@ pub(super) fn render_collapsed(
                 );
             }
             let stale = endpoint.status != ClientEndpointStatus::Online;
+            let indicator = super::workspace_wait::workspace_indicator(
+                workspace,
+                workspace.agent_status,
+                config.status_indicators,
+                palette,
+            );
             let number = format!(" {}", workspace.number);
             let number_width = super::render::display_width(&number).min(rect.width);
             let dim = if stale {
@@ -177,13 +183,9 @@ pub(super) fn render_collapsed(
                 rect.x.saturating_add(number_width),
                 rect.y,
                 rect.width.saturating_sub(number_width),
-                status_icon(workspace.agent_status, config.status_indicators),
+                indicator.0,
                 Style::default()
-                    .fg(if stale {
-                        palette.overlay0
-                    } else {
-                        status_color(workspace.agent_status, palette)
-                    })
+                    .fg(if stale { palette.overlay0 } else { indicator.1 })
                     .add_modifier(dim),
             );
             hits.workspaces.push(WorkspaceHit {
@@ -192,6 +194,7 @@ pub(super) fn render_collapsed(
                 workspace_id: workspace.workspace_id.clone(),
                 indented: false,
                 group_toggle: None,
+                wait_group: false,
             });
             y = y.saturating_add(1);
         }
@@ -275,6 +278,19 @@ pub(super) fn render_expanded(
     }
     let mut rows = Vec::new();
     for (endpoint_index, endpoint) in state.endpoints.iter().enumerate() {
+        if let Some(snapshot) = endpoint.snapshot.as_deref() {
+            rows.extend(
+                super::workspace_wait::group_entries(snapshot)
+                    .into_iter()
+                    .map(|entry| Row::Workspace {
+                        endpoint: endpoint_index,
+                        entry,
+                    }),
+            );
+        }
+    }
+    let waiting = rows.len();
+    for (endpoint_index, endpoint) in state.endpoints.iter().enumerate() {
         rows.push(Row::Endpoint(endpoint_index));
         if state.collapsed_endpoints.contains(&endpoint.endpoint_id) {
             continue;
@@ -283,7 +299,7 @@ pub(super) fn render_expanded(
             let collapsed_groups = collapsed_groups_for_endpoint(state, &endpoint.endpoint_id)
                 .unwrap_or(&empty_collapsed_groups);
             rows.extend(
-                super::sidebar::workspace_entries(snapshot, collapsed_groups)
+                super::workspace_wait::remaining_entries(snapshot, collapsed_groups)
                     .into_iter()
                     .map(|entry| Row::Workspace {
                         endpoint: endpoint_index,
@@ -303,7 +319,8 @@ pub(super) fn render_expanded(
     hits.workspace_body = body;
     let row_heights = rows
         .iter()
-        .map(|row| match row {
+        .enumerate()
+        .map(|(position, row)| match row {
             Row::Endpoint(_) => 1,
             Row::Workspace { endpoint, entry } => {
                 let endpoint = &state.endpoints[*endpoint];
@@ -322,15 +339,17 @@ pub(super) fn render_expanded(
                                     workspace,
                                     collapsed_groups,
                                 ),
-                                entry.indented,
+                                entry,
+                                &endpoint.endpoint_id == state.active_endpoint_id
+                                    && workspace.focused,
                                 &config.spaces,
                             )
                             .len()
-                            .max(1)
-                            .min(u16::MAX as usize) as u16,
+                            .clamp(1, u16::MAX as usize - 1) as u16,
                         )
                     })
                     .unwrap_or(1)
+                    + u16::from(position == 0 && entry.wait_group)
             }
         })
         .collect::<Vec<_>>();
@@ -447,15 +466,28 @@ pub(super) fn render_expanded(
                     workspace,
                     collapsed_groups,
                 );
+                let endpoint_active = &endpoint.endpoint_id == state.active_endpoint_id;
                 let tokens = super::sidebar::workspace_rows(
                     workspace,
                     status,
-                    entry.indented,
+                    entry,
+                    endpoint_active && workspace.focused,
                     &config.spaces,
                 );
-                let height = (tokens.len().max(1).min(u16::MAX as usize) as u16).min(body.height);
-                if y.saturating_add(height) > body.bottom() {
+                let header = u16::from(row_index == 0 && entry.wait_group);
+                let height = (tokens.len().max(1).min(u16::MAX as usize) as u16)
+                    .min(body.height.saturating_sub(header));
+                if y.saturating_add(header + height) > body.bottom() {
                     break;
+                }
+                if header > 0 {
+                    super::workspace_wait::render_group_header(
+                        buffer,
+                        Rect::new(body.x, y, content_width, 1),
+                        waiting,
+                        palette,
+                    );
+                    y += header;
                 }
                 let rect = Rect::new(body.x, y, content_width, height);
                 let nested = Rect::new(
@@ -464,16 +496,20 @@ pub(super) fn render_expanded(
                     rect.width.saturating_sub(2),
                     rect.height,
                 );
-                let endpoint_active = &endpoint.endpoint_id == state.active_endpoint_id;
                 let selected = state.selected_workspace_id.is_some_and(|target| {
                     target.matches(&endpoint.endpoint_id, &workspace.workspace_id)
                 });
                 super::sidebar::render_workspace_rows(
                     buffer,
                     nested,
-                    status,
-                    config.status_indicators,
+                    super::workspace_wait::workspace_indicator(
+                        workspace,
+                        status,
+                        config.status_indicators,
+                        palette,
+                    ),
                     entry,
+                    entry.wait_group.then_some(endpoint.label.as_str()),
                     tokens,
                     endpoint_active && workspace.focused,
                     selected,
@@ -489,20 +525,25 @@ pub(super) fn render_expanded(
                             .add_modifier(Modifier::DIM),
                     );
                 }
-                let group_toggle = super::sidebar::render_parent_group_toggle(
-                    buffer,
-                    rect,
-                    snapshot,
-                    entry.index,
-                    collapsed_groups,
-                    palette,
-                );
+                let group_toggle = (!entry.wait_group)
+                    .then(|| {
+                        super::sidebar::render_parent_group_toggle(
+                            buffer,
+                            rect,
+                            snapshot,
+                            entry.index,
+                            collapsed_groups,
+                            palette,
+                        )
+                    })
+                    .flatten();
                 hits.workspaces.push(WorkspaceHit {
                     rect,
                     endpoint_id: endpoint.endpoint_id.clone(),
                     workspace_id: workspace.workspace_id.clone(),
                     indented: entry.indented,
                     group_toggle,
+                    wait_group: entry.wait_group,
                 });
                 y = y
                     .saturating_add(height)

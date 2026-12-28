@@ -117,6 +117,7 @@ impl ClientShellState {
                         index,
                         indented: false,
                         last_child: false,
+                        wait_group: false,
                     })
                     .collect()
             } else {

@@ -8,7 +8,7 @@ Fork-local file. Upstream has no `FORK.md`, so it never conflicts.
 ```bash
 export PATH=/var/tmp/xcrun-shim:$PATH      # see Build environment
 export ZIG=/opt/homebrew/bin/zig           # Zig 0.16.0; PATH zig is 0.15.2 and too old
-cargo nextest run fork_contract            # 19 tests
+cargo nextest run fork_contract            # includes the F10 set
 ```
 
 Green means every fork feature in this file survived. A red test names the feature in its own doc comment; come back here, read that `## F<n>` section, and the replication hazard that most likely caused the loss.
@@ -50,6 +50,7 @@ Recompute any time: `git merge-base master upstream/master`, `git log --oneline 
 | (this branch) | F7 accept moved off the main loop (JSB-17) |
 | (this branch) | F8 predictive local echo (mosh-style) |
 | (this branch) | F9 a parent with a working subagent is not done (JSB-86) |
+| (this branch) | F10 workspace waits (JSB-238) |
 | `13f67ffb` | removed F1 jcode integration |
 | `9b7844de` | removed F2 `close_pane_if_idle` keybinding |
 | (this branch) | merge stable `v0.9.5`, preserve F3-F8, and retain control polling needed for prompt shutdown |
@@ -240,6 +241,31 @@ Only linked panes change: two unrelated panes, one done and one working, still s
 **Verify.** `fork_contract_working_subagent_keeps_tab_and_space_working` (server) and `fork_contract_client_projection_keeps_tab_working_while_subagent_runs` (client, includes the unlinked and blocked cases). Live: on an isolated server, `pane report-agent` both panes working, focus another space, report the parent idle, `pane report-metadata <child> --source pi.subagents --token parent_pane=<parent>`; `herdr tab list` says `working`, and `done` once the child reports idle. The pre-fix binary says `done` with the link.
 
 **Replication hazard.** `tab_info` and `project_aggregate_status` are upstream-owned. A merge that restores upstream's inline loop in `tab_info` or upstream's `project_aggregate_status` body compiles cleanly and drops the rule for that half only; each half has its own fork test so the red one names it.
+
+## F10 - a workspace says who or what it waits for (JSB-238)
+
+**Purpose.** An idle workspace did not say whether it waits on Joel, on somebody else or on a date, so he reopened each one to find out.
+
+**How it works.** A wait is four workspace metadata tokens, sent through upstream's `workspace.report_metadata`, so there is no protocol change:
+
+| Token | Value |
+|---|---|
+| `waiting` | `me`, `other` or `date` |
+| `waiting_for` | the person, or the date |
+| `waiting_why` | the short reason |
+| `waiting_by` | `manual` or `agent`, always stamped by the server from the source |
+
+- `src/workspace_wait.rs` (fork-owned) holds the rules. A report from source `user:menu` is manual, and any other source is then refused with `wait_set_by_user` until the user clears it. A new kind replaces the whole wait. Clearing `waiting` clears all four.
+- The session file keeps only these tokens (`WorkspaceSnapshot::wait_tokens`). Every other metadata token stays runtime-only, and so does a wait reported with a TTL.
+- `src/client/shell/workspace_wait.rs` (fork-owned) lays them out: `me` moves to a "waiting on you" group on top, across machines; the other two stay in place with their reason underneath. A working agent hides the wait without deleting it.
+- The group changes only what is drawn. Workspace shortcuts, next/previous and drag order still follow the server's order, and a worktree parent with children stays in the list as well as in the group.
+- An agent sets one with `herdr workspace report-metadata "$HERDR_WORKSPACE_ID" --source pi:wait --token waiting=other --token waiting_for=Saul --token waiting_why="the exact error"` and clears it with `--clear-token waiting`.
+
+Not covered: the phone layout shows no wait, and the right-click menu opens only on the active machine's rows, as upstream has it.
+
+**Verify.** `fork_contract_waiting_*`, `fork_contract_workspace_menu_sets_and_clears_a_wait`, `fork_contract_manual_wait_wins_over_agents`, `fork_contract_waits_survive_a_restart`.
+
+**Replication hazard.** The single-machine and multi-machine sidebars are separate upstream renderers (`sidebar.rs`, `endpoint_sidebar.rs`): each needs the group, the header row in its height list and the glyph. The scroll position counts drawn rows, so `reveal_workspace` must build the same list.
 
 ---
 

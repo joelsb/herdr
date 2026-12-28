@@ -254,7 +254,7 @@ impl App {
             Ok(ttl) => ttl,
             Err(message) => return encode_error(id, "invalid_metadata_ttl", message),
         };
-        let tokens = match super::super::api_helpers::normalize_metadata_tokens(params.tokens) {
+        let mut tokens = match super::super::api_helpers::normalize_metadata_tokens(params.tokens) {
             Ok(tokens) => tokens,
             Err(message) => return encode_error(id, "invalid_metadata_token", message),
         };
@@ -268,6 +268,14 @@ impl App {
         ) {
             return encode_success(id, ResponseResult::Ok {});
         }
+        let touches_wait = match crate::workspace_wait::govern_patch(
+            &workspace.metadata_tokens.values(),
+            &source,
+            &mut tokens,
+        ) {
+            Ok(touches_wait) => touches_wait,
+            Err((code, message)) => return encode_error(id, code, message),
+        };
         if workspace.metadata_tokens.key_count_after_patch(&tokens)
             > super::super::api_helpers::MAX_METADATA_TOKEN_KEYS_PER_RESOURCE
         {
@@ -304,6 +312,9 @@ impl App {
         if changed {
             self.sync_agent_metadata_deadline();
             self.emit_workspace_token_updated(index);
+            if touches_wait {
+                self.schedule_session_save();
+            }
         }
         encode_success(id, ResponseResult::Ok {})
     }

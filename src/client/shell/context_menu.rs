@@ -1,11 +1,12 @@
 use super::*;
+use crate::workspace_wait::WaitKind;
 
 impl ClientContextMenuOverlay {
     pub(super) fn items(&self) -> Vec<ClientContextMenuItem> {
         use ClientContextMenuAction as Action;
 
         let item = |label, action| ClientContextMenuItem { label, action };
-        match &self.target {
+        let mut items = match &self.target {
             ClientContextMenuTarget::Workspace { is_git: false, .. } => {
                 vec![item("Rename", Action::Rename), item("Close", Action::Close)]
             }
@@ -79,7 +80,18 @@ impl ClientContextMenuOverlay {
                 ]);
                 items
             }
+        };
+        if let ClientContextMenuTarget::Workspace { waiting, .. } = &self.target {
+            items.extend([
+                item("Waiting on me", Action::WaitOnMe),
+                item("Waiting on someone...", Action::WaitOnSomeone),
+                item("Waiting for a date...", Action::WaitForDate),
+            ]);
+            if *waiting {
+                items.push(item("Clear waiting", Action::ClearWait));
+            }
         }
+        items
     }
 }
 
@@ -116,6 +128,7 @@ impl ClientShellState {
                 has_worktree_children,
                 close_group,
                 collapsed,
+                waiting: super::workspace_wait::has_wait(workspace),
             },
             x,
             y,
@@ -275,8 +288,37 @@ impl ClientShellState {
                     self.persist_chrome_preferences(outcome);
                 }
             }
+            ClientContextMenuAction::WaitOnMe => {
+                self.report_wait(workspace_id, Some(WaitKind::Me), "", outcome)
+            }
+            ClientContextMenuAction::ClearWait => self.report_wait(workspace_id, None, "", outcome),
+            ClientContextMenuAction::WaitOnSomeone | ClientContextMenuAction::WaitForDate => {
+                let (title, kind) = if action == ClientContextMenuAction::WaitOnSomeone {
+                    ("waiting on whom? (name: reason)", WaitKind::Other)
+                } else {
+                    ("waiting until when? (date: reason)", WaitKind::Date)
+                };
+                self.overlay = Some(ClientShellOverlay::Rename(ClientRenameOverlay {
+                    title,
+                    input: TextEditor::new("", false),
+                    target: ClientRenameTarget::WorkspaceWait { workspace_id, kind },
+                }));
+            }
             _ => {}
         }
+    }
+
+    fn report_wait(
+        &mut self,
+        workspace_id: String,
+        kind: Option<WaitKind>,
+        text: &str,
+        outcome: &mut ClientShellInput,
+    ) {
+        self.push_endpoint_method(
+            super::workspace_wait::report_method(workspace_id, kind, text),
+            outcome,
+        );
     }
 
     fn activate_tab_context_action(
