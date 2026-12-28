@@ -50,7 +50,7 @@ Recompute any time: `git merge-base master upstream/master`, `git log --oneline 
 | (this branch) | F7 accept moved off the main loop (JSB-17) |
 | (this branch) | F8 predictive local echo (mosh-style) |
 | (this branch) | F9 a parent with a working subagent is not done (JSB-86) |
-| (this branch) | F10 workspace waits (JSB-238) |
+| `d01c5b0e` + `11bab7a0` | F10 workspace waits (JSB-238) |
 | `13f67ffb` | removed F1 jcode integration |
 | `9b7844de` | removed F2 `close_pane_if_idle` keybinding |
 | (this branch) | merge stable `v0.9.5`, preserve F3-F8, and retain control polling needed for prompt shutdown |
