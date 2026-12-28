@@ -461,11 +461,15 @@ pub(super) fn render_expanded(
                 };
                 let collapsed_groups = collapsed_groups_for_endpoint(state, &endpoint.endpoint_id)
                     .unwrap_or(&empty_collapsed_groups);
-                let status = super::sidebar::displayed_workspace_status(
-                    snapshot,
-                    workspace,
-                    collapsed_groups,
-                );
+                let status = if entry.wait_group {
+                    workspace.agent_status
+                } else {
+                    super::sidebar::displayed_workspace_status(
+                        snapshot,
+                        workspace,
+                        collapsed_groups,
+                    )
+                };
                 let endpoint_active = &endpoint.endpoint_id == state.active_endpoint_id;
                 let tokens = super::sidebar::workspace_rows(
                     workspace,

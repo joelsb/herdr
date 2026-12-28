@@ -6,10 +6,14 @@ use super::*;
 use crate::workspace_wait::{Wait, WaitKind};
 
 /// The wait to show. A working agent hides it: nothing is waiting right now.
+/// A blocked agent needs the user, so it hides a wait on anything else.
 pub(super) fn shown_wait(workspace: &ClientShellWorkspace) -> Option<Wait<'_>> {
-    (workspace.agent_status != crate::api::schema::AgentStatus::Working)
-        .then(|| Wait::from_tokens(&workspace.tokens))
-        .flatten()
+    use crate::api::schema::AgentStatus;
+    Wait::from_tokens(&workspace.tokens).filter(|wait| match workspace.agent_status {
+        AgentStatus::Working => false,
+        AgentStatus::Blocked => wait.kind == WaitKind::Me,
+        _ => true,
+    })
 }
 
 pub(super) fn waits_on_user(workspace: &ClientShellWorkspace) -> bool {
@@ -27,7 +31,8 @@ pub(super) fn workspace_indicator(
     style: crate::config::StatusIndicatorStyle,
     palette: &Palette,
 ) -> (&'static str, ratatui::style::Color) {
-    let wait = (status != crate::api::schema::AgentStatus::Working)
+    use crate::api::schema::AgentStatus;
+    let wait = (!matches!(status, AgentStatus::Working | AgentStatus::Blocked))
         .then(|| shown_wait(workspace))
         .flatten();
     match wait.map(|wait| wait.kind) {
@@ -60,14 +65,11 @@ pub(super) fn remaining_entries(
     snapshot: &ClientShellSnapshot,
     collapsed_groups: &HashSet<String>,
 ) -> Vec<WorkspaceEntry> {
-    let all = workspace_entries(snapshot, collapsed_groups);
-    let mut kept: Vec<WorkspaceEntry> = Vec::with_capacity(all.len());
-    for (position, entry) in all.iter().enumerate() {
-        let is_parent = !entry.indented && all.get(position + 1).is_some_and(|next| next.indented);
-        if is_parent || !waits_on_user(&snapshot.workspaces[entry.index]) {
-            kept.push(*entry);
-        }
-    }
+    let mut kept = workspace_entries(snapshot, collapsed_groups);
+    kept.retain(|entry| {
+        !waits_on_user(&snapshot.workspaces[entry.index])
+            || super::sidebar::parent_group_key(snapshot, entry.index).is_some()
+    });
     for position in 0..kept.len() {
         if kept[position].indented {
             kept[position].last_child = kept.get(position + 1).is_none_or(|next| !next.indented);

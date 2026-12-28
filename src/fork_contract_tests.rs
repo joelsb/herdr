@@ -1487,6 +1487,109 @@ mod tests {
         row_containing(&lines, "└─ ○ first-child");
     }
 
+    /// FORK.md F10: an agent stopped on a prompt needs the user now, whatever
+    /// else the workspace was waiting for.
+    #[test]
+    fn fork_contract_waiting_never_hides_a_blocked_agent() {
+        let mut snapshot = minimal_sidebar_snapshot();
+        let other = &[("waiting", "other"), ("waiting_for", "Saul")];
+        snapshot.workspaces.extend([
+            waiting_workspace("ws_2", "outbrink", other),
+            waiting_workspace("ws_3", "send-note", WAITS_ON_ME),
+        ]);
+        for workspace in &mut snapshot.workspaces[1..] {
+            workspace.agent_status = crate::api::schema::AgentStatus::Blocked;
+        }
+        let mut state = minimal_client_shell_state();
+        state.set_snapshot(Box::new(snapshot));
+        let lines = compose_minimal_sidebar_lines_from(&mut state, 106, 40);
+        assert!(!lines
+            .iter()
+            .any(|line| line.contains('…') || line.contains("Saul")));
+        let mine = row_containing(&lines, "send-note");
+        assert_eq!(mine, row_containing(&lines, "waiting on you (1)") + 1);
+        assert!(!lines[mine].contains('?'), "{lines:#?}");
+    }
+
+    /// FORK.md F10: a waiting worktree parent keeps its row, its fold toggle and
+    /// its drag handle in the list, also while folded; a waiting last child
+    /// still leaves a place to drop at the end.
+    #[test]
+    fn fork_contract_waiting_worktree_group_folds_and_reorders() {
+        use crossterm::event::{MouseButton, MouseEventKind};
+        let member = |id: &str, label: &str, tokens: &[(&str, &str)], linked| {
+            let mut workspace = waiting_workspace(id, label, tokens);
+            workspace.worktree = Some(crate::protocol::ClientShellWorktree {
+                key: "repo".into(),
+                label: "repo".into(),
+                is_linked_worktree: linked,
+            });
+            workspace
+        };
+        let state_with = |parent: &[(&str, &str)], child: &[(&str, &str)]| {
+            let mut snapshot = minimal_sidebar_snapshot();
+            snapshot.workspaces.extend([
+                member("ws_2", "parent-repo", parent, false),
+                member("ws_3", "first-child", &[], true),
+                member("ws_4", "second-child", child, true),
+            ]);
+            let mut state = minimal_client_shell_state();
+            state.set_snapshot(Box::new(snapshot));
+            state
+        };
+        let drag = |state: &mut crate::client::shell::ClientShellState, from: usize, to: usize| {
+            let mut outcome =
+                state.handle_raw_events(mouse(MouseEventKind::Down(MouseButton::Left), 5, from));
+            for event in [
+                MouseEventKind::Drag(MouseButton::Left),
+                MouseEventKind::Up(MouseButton::Left),
+            ] {
+                let next = state.handle_raw_events(mouse(event, 5, to));
+                outcome.actions.extend(next.actions);
+            }
+            format!("{:?}", outcome.actions)
+        };
+
+        let mut state = state_with(&[], WAITS_ON_ME);
+        let lines = compose_minimal_sidebar_lines_from(&mut state, 106, 40);
+        let from = row_containing(&lines, "client-shell");
+        let end = row_containing(&lines, "first-child") + 1;
+        let moved = drag(&mut state, from, end);
+        assert!(moved.contains("WorkspaceMove"), "{moved}");
+
+        let mut state = state_with(WAITS_ON_ME, &[]);
+        let lines = compose_minimal_sidebar_lines_from(&mut state, 106, 40);
+        let rows = |lines: &[String]| {
+            (0..lines.len())
+                .filter(|row| lines[*row].contains("parent-repo"))
+                .collect::<Vec<_>>()
+        };
+        let parents = rows(&lines);
+        assert_eq!(parents.len(), 2, "{lines:#?}");
+        let top = row_containing(&lines, "client-shell");
+        assert_eq!(drag(&mut state, parents[0], top).matches("Move").count(), 0);
+        let moved = drag(&mut state, parents[1], top);
+        assert!(moved.contains("WorkspaceMove"), "{moved}");
+
+        let mut state = state_with(WAITS_ON_ME, &[]);
+        let lines = compose_minimal_sidebar_lines_from(&mut state, 106, 40);
+        let parent = rows(&lines)[1];
+        let toggle = lines[parent]
+            .chars()
+            .position(|c| c == '▾')
+            .expect("toggle");
+        state.handle_raw_events(mouse(
+            MouseEventKind::Down(MouseButton::Left),
+            toggle as u16,
+            parent,
+        ));
+        let lines = compose_minimal_sidebar_lines_from(&mut state, 106, 40);
+        assert!(!lines.iter().any(|line| line.contains("first-child")));
+        let parents = rows(&lines);
+        assert_eq!(parents.len(), 2, "{lines:#?}");
+        assert!(lines[parents[1]].contains('▸'), "{lines:#?}");
+    }
+
     /// FORK.md F10: with several machines the group collects every machine's
     /// waits, names the machine, and a click goes to the machine that owns it.
     #[test]
@@ -1524,6 +1627,17 @@ mod tests {
                 } if endpoint_id == &remote_id && id == "ws_2"
             )),
             "the click must open the workspace on its own machine"
+        );
+    }
+
+    /// FORK.md F10: the menu goes through the client command lane, which refuses any method
+    /// the server does not advertise.
+    #[test]
+    fn fork_contract_server_advertises_the_wait_method_to_clients() {
+        assert!(
+            crate::server::client_commands::supports_client_shell_method_name(
+                "workspace.report_metadata"
+            )
         );
     }
 
@@ -1678,6 +1792,20 @@ mod tests {
         assert_eq!(wait_tokens(&app)["waiting_by"], "agent");
         let refused = report_wait(&mut app, agent, &[("waiting", Some("nonsense"))]);
         assert!(refused.contains("invalid_wait"), "{refused}");
+
+        // A reason whose wait is gone can still be cleared, and is never saved.
+        app.state.workspaces[0].metadata_tokens = crate::workspace_wait::restored_tokens(
+            &std::collections::HashMap::from([("waiting_why".to_owned(), "left over".to_owned())]),
+        );
+        assert!(
+            crate::workspace_wait::persistent_tokens(&app.state.workspaces[0].metadata_tokens)
+                .is_empty()
+        );
+        let cleared = report_wait(&mut app, agent, &[("waiting_why", None)]);
+        assert!(!cleared.contains("error"), "{cleared}");
+        assert!(!wait_tokens(&app)
+            .keys()
+            .any(|key| key.starts_with("waiting")));
     }
 
     /// FORK.md F10: waits survive a restart; every other metadata token stays

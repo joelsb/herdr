@@ -545,7 +545,7 @@ impl ClientShellState {
         let collapsed_groups = self
             .collapsed_groups_for_endpoint(&self.active_endpoint_id)
             .unwrap_or(&empty_collapsed_groups);
-        let entries = render::workspace_entries(snapshot, collapsed_groups);
+        let entries = super::workspace_wait::remaining_entries(snapshot, collapsed_groups);
         let last_hit = self
             .hits
             .workspaces
@@ -2109,6 +2109,7 @@ impl ClientShellState {
                     .map(|hit| ClientWorkspacePress {
                         endpoint_id: hit.endpoint_id.clone(),
                         workspace_id: hit.workspace_id.clone(),
+                        wait_group: hit.wait_group,
                         start_column: mouse.column,
                         start_row: mouse.row,
                     });

@@ -257,7 +257,7 @@ Only linked panes change: two unrelated panes, one done and one working, still s
 
 - `src/workspace_wait.rs` (fork-owned) holds the rules. A report from source `user:menu` is manual, and any other source is then refused with `wait_set_by_user` until the user clears it. A new kind replaces the whole wait. Clearing `waiting` clears all four.
 - The session file keeps only these tokens (`WorkspaceSnapshot::wait_tokens`). Every other metadata token stays runtime-only, and so does a wait reported with a TTL.
-- `src/client/shell/workspace_wait.rs` (fork-owned) lays them out: `me` moves to a "waiting on you" group on top, across machines; the other two stay in place with their reason underneath. A working agent hides the wait without deleting it.
+- `src/client/shell/workspace_wait.rs` (fork-owned) lays them out: `me` moves to a "waiting on you" group on top, across machines; the other two stay in place with their reason underneath. A working agent hides the wait without deleting it, and a blocked agent hides a wait on anyone but the user.
 - The group changes only what is drawn. Workspace shortcuts, next/previous and drag order still follow the server's order, and a worktree parent with children stays in the list as well as in the group.
 - An agent sets one with `herdr workspace report-metadata "$HERDR_WORKSPACE_ID" --source pi:wait --token waiting=other --token waiting_for=Saul --token waiting_why="the exact error"` and clears it with `--clear-token waiting`.
 

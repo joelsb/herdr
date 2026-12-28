@@ -179,6 +179,7 @@ pub(super) struct ClientPaneMouseGesture {
 pub(super) struct ClientWorkspacePress {
     pub(super) endpoint_id: ClientEndpointId,
     pub(super) workspace_id: String,
+    pub(super) wait_group: bool,
     pub(super) start_column: u16,
     pub(super) start_row: u16,
 }

@@ -65,7 +65,7 @@ operations::define_operations! {
     WorkspaceRename(WorkspaceRenameParams) => "workspace.rename", true, true;
     WorkspaceMove(WorkspaceMoveParams) => "workspace.move", true, true;
     WorkspaceMoveBlock(WorkspaceMoveBlockParams) => "workspace.move_block", true, true;
-    WorkspaceReportMetadata(WorkspaceReportMetadataParams) => "workspace.report_metadata", true, false;
+    WorkspaceReportMetadata(WorkspaceReportMetadataParams) => "workspace.report_metadata", true, true;
     WorkspaceClose(WorkspaceCloseParams) => "workspace.close", true, true;
     WorktreeList(WorktreeListParams) => "worktree.list", false, true;
     WorktreeCreate(WorktreeCreateParams) => "worktree.create", true, true;

@@ -254,6 +254,11 @@ mod tests {
             actual.remove("pane.link.resolve").as_deref(),
             Some("f5e4a3e01453ae7b188f127ce951c12c20e0bebcc17cc364eeb6d1a01fd5bf81")
         );
+        // Fork: the sidebar menu sets workspace waits through this method.
+        assert_eq!(
+            actual.remove("workspace.report_metadata").as_deref(),
+            Some("9c55cc75a899dbd2958cada13b955483aa1dd062e1b9a5c6c7ef319a6b3ba707")
+        );
 
         assert_eq!(
             actual, expected,

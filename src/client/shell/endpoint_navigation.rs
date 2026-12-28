@@ -12,7 +12,9 @@ impl ClientShellState {
     }
 
     pub(super) fn endpoint_workspace_is_draggable(&self, press: &ClientWorkspacePress) -> bool {
-        press.endpoint_id == self.active_endpoint_id
+        // The group on top has no order of its own to drag into.
+        !press.wait_group
+            && press.endpoint_id == self.active_endpoint_id
             && self
                 .snapshot
                 .as_deref()
@@ -23,12 +25,10 @@ impl ClientShellState {
                         .find(|workspace| workspace.workspace_id == press.workspace_id)
                 })
                 .is_some_and(|workspace| {
-                    // The group on top has no order of its own to drag into.
-                    !super::workspace_wait::waits_on_user(workspace)
-                        && !workspace
-                            .worktree
-                            .as_ref()
-                            .is_some_and(|worktree| worktree.is_linked_worktree)
+                    !workspace
+                        .worktree
+                        .as_ref()
+                        .is_some_and(|worktree| worktree.is_linked_worktree)
                 })
     }
 

@@ -119,6 +119,14 @@ pub(crate) fn govern_patch(
             return Ok(true);
         }
         None if current.contains_key(KIND) => {}
+        // Clearing what an expired wait left behind.
+        None if KEYS
+            .iter()
+            .all(|key| !matches!(patch.get(*key), Some(Some(_)))) =>
+        {
+            patch.insert(BY.to_owned(), None);
+            return Ok(true);
+        }
         _ => {
             return Err((
                 "invalid_wait",
@@ -136,6 +144,9 @@ pub(crate) fn persistent_tokens(
     tokens: &crate::metadata_tokens::MetadataTokens,
 ) -> HashMap<String, String> {
     let mut values = tokens.values_without_expiry();
+    if !values.contains_key(KIND) {
+        return HashMap::new();
+    }
     values.retain(|key, _| KEYS.contains(&key.as_str()));
     values
 }
