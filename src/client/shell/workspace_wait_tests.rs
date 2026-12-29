@@ -462,3 +462,131 @@ fn waiting_reason_wraps_to_two_lines_under_the_name() {
     assert!(text(date + 1).starts_with("abcdef"), "{lines:#?}");
     assert!(!text(date + 2).is_empty(), "{lines:#?}");
 }
+
+/// `(pane, parent pane, status)` of each agent, and the wait: what the
+/// workspace shows. A subagent carries `parent_pane`, a session does not.
+#[test]
+fn workspace_status_tells_subagents_from_sessions() {
+    use crate::api::schema::AgentStatus::{self, Blocked, Done, Idle, Working};
+    use crate::client::shell::{status_icon, workspace_wait::workspace_indicator};
+    use crate::config::StatusIndicatorStyle;
+    type Agents<'a> = &'a [(&'a str, Option<&'a str>, AgentStatus)];
+    type Case<'a> = (
+        &'a str,
+        Agents<'a>,
+        &'a [(&'a str, &'a str)],
+        AgentStatus,
+        bool,
+    );
+    const ON_SAUL: &[(&str, &str)] = &[("waiting", "other"), ("waiting_for", "Saul")];
+    let main_done: Agents = &[("a", None, Done), ("s", Some("a"), Working)];
+    let main_seen: Agents = &[("a", None, Idle), ("s", Some("a"), Working)];
+    let two_sessions: Agents = &[("a", None, Done), ("b", None, Working)];
+    let two_seen: Agents = &[("a", None, Idle), ("b", None, Working)];
+    let sub_done: Agents = &[("a", None, Working), ("s", Some("a"), Done)];
+    let nested: Agents = &[
+        ("a", None, Done),
+        ("s", Some("a"), Done),
+        ("t", Some("s"), Working),
+    ];
+    let one_finished: Agents = &[
+        ("a", None, Done),
+        ("b", None, Idle),
+        ("s", Some("b"), Working),
+    ];
+    let sub_stuck: Agents = &[("a", None, Done), ("s", Some("a"), Blocked)];
+    let all_done: Agents = &[("a", None, Done), ("s", Some("a"), Done)];
+    // The last column is true for "?", false for the plain status mark.
+    let cases: &[Case] = &[
+        ("only subagents work", main_done, &[], Working, false),
+        ("the same, looked at", main_seen, &[], Working, false),
+        (
+            "needs me, subagents work",
+            main_done,
+            WAITS_ON_ME,
+            Done,
+            true,
+        ),
+        ("needs me, looked at", main_seen, WAITS_ON_ME, Idle, true),
+        (
+            "on Saul, subagents work",
+            main_done,
+            ON_SAUL,
+            Working,
+            false,
+        ),
+        ("one session finished", two_sessions, &[], Done, false),
+        ("finished, needs me", two_sessions, WAITS_ON_ME, Done, false),
+        ("looked at, needs me", two_seen, WAITS_ON_ME, Done, false),
+        ("nothing new, other works", two_seen, &[], Working, false),
+        (
+            "main works",
+            &[("a", None, Working)],
+            WAITS_ON_ME,
+            Working,
+            false,
+        ),
+        (
+            "a finished subagent is no news",
+            sub_done,
+            &[],
+            Working,
+            false,
+        ),
+        ("a subagent of a subagent", nested, &[], Working, false),
+        ("another main's subagents", one_finished, &[], Done, false),
+        ("a stuck subagent", sub_stuck, &[], Blocked, false),
+        (
+            "main is gone",
+            &[("s", Some("x"), Working)],
+            &[],
+            Working,
+            false,
+        ),
+        ("all done", all_done, &[], Done, false),
+    ];
+    let palette = crate::app::state::Palette::catppuccin();
+    let style = StatusIndicatorStyle::default();
+    let mut wrong = Vec::new();
+    for (name, agents, tokens, expected, asks) in cases {
+        let mut snapshot = minimal_sidebar_snapshot();
+        snapshot.workspaces = vec![waiting_workspace("ws_1", "here", tokens)];
+        snapshot.agents = agents
+            .iter()
+            .map(|(pane, parent, status)| crate::protocol::ClientShellAgent {
+                pane_id: (*pane).into(),
+                workspace_id: "ws_1".into(),
+                tab_id: "tab".into(),
+                name: None,
+                display_agent: None,
+                agent: Some("pi".into()),
+                title: None,
+                terminal_title: None,
+                terminal_title_stripped: None,
+                agent_status: *status,
+                state_change_seq: 1,
+                state_labels: Vec::new(),
+                tokens: parent
+                    .iter()
+                    .map(|parent| ("parent_pane".to_owned(), (*parent).to_owned()))
+                    .collect(),
+                focused: false,
+            })
+            .collect();
+        super::super::endpoint_agent_state::project_aggregate_status(&mut snapshot);
+        let workspace = &snapshot.workspaces[0];
+        let status = workspace.agent_status;
+        let mark = workspace_indicator(&snapshot, workspace, status, style, &palette).0;
+        let expected_mark = if *asks {
+            "?"
+        } else {
+            status_icon(*expected, style)
+        };
+        if (status, mark) != (*expected, expected_mark) {
+            wrong.push(format!(
+                "{name}: {status:?} {mark}, not {expected:?} {expected_mark}"
+            ));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}

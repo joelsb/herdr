@@ -175,7 +175,7 @@ impl EndpointAgentPresentation {
     }
 }
 
-fn project_aggregate_status(snapshot: &mut ClientShellSnapshot) {
+pub(super) fn project_aggregate_status(snapshot: &mut ClientShellSnapshot) {
     for tab in &mut snapshot.tabs {
         if let Some(status) = snapshot
             .agents
@@ -188,13 +188,7 @@ fn project_aggregate_status(snapshot: &mut ClientShellSnapshot) {
         }
     }
     for workspace in &mut snapshot.workspaces {
-        if let Some(status) = snapshot
-            .agents
-            .iter()
-            .filter(|agent| agent.workspace_id == workspace.workspace_id)
-            .map(|agent| agent.agent_status)
-            .max_by_key(|status| super::status_priority(*status))
-        {
+        if let Some(status) = super::workspace_wait::workspace_status(&snapshot.agents, workspace) {
             workspace.agent_status = status;
         }
     }

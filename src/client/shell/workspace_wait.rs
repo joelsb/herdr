@@ -7,6 +7,7 @@
 
 use super::render::{display_width, put_right_text, put_text, workspace_entries};
 use super::*;
+use crate::protocol::ClientShellAgent;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum WaitKind {
@@ -54,6 +55,81 @@ impl<'a> Wait<'a> {
     }
 }
 
+/// The sessions of a workspace. A subagent names the pane that started it in
+/// its `parent_pane` token, and its work counts as that session's.
+fn sessions<'a>(
+    agents: &'a [ClientShellAgent],
+    workspace: &'a ClientShellWorkspace,
+) -> impl Iterator<Item = &'a ClientShellAgent> {
+    agents.iter().filter(|agent| {
+        agent.workspace_id == workspace.workspace_id && parent_pane(agent).is_none()
+    })
+}
+
+fn parent_pane(agent: &ClientShellAgent) -> Option<&str> {
+    agent
+        .tokens
+        .iter()
+        .find(|(key, _)| key == "parent_pane")
+        .map(|(_, value)| value.as_str())
+}
+
+/// Whether one session of the workspace stopped while another one still works.
+fn stopped_beside_working(agents: &[ClientShellAgent], workspace: &ClientShellWorkspace) -> bool {
+    use crate::api::schema::AgentStatus;
+    sessions(agents, workspace).any(|agent| agent.agent_status == AgentStatus::Working)
+        && sessions(agents, workspace)
+            .any(|agent| matches!(agent.agent_status, AgentStatus::Idle | AgentStatus::Done))
+}
+
+/// What a workspace shows for its agents. A session whose subagents still work
+/// is working, unless the workspace waits on the user. A finished session shows
+/// as done next to one that works. `None` without agents.
+pub(super) fn workspace_status(
+    agents: &[ClientShellAgent],
+    workspace: &ClientShellWorkspace,
+) -> Option<crate::api::schema::AgentStatus> {
+    use crate::api::schema::AgentStatus;
+    let here = || {
+        agents
+            .iter()
+            .filter(|agent| agent.workspace_id == workspace.workspace_id)
+    };
+    if here().any(|agent| agent.agent_status == AgentStatus::Blocked) {
+        return Some(AgentStatus::Blocked);
+    }
+    let asks_user =
+        Wait::from_tokens(&workspace.tokens).is_some_and(|wait| wait.kind == WaitKind::Me);
+    if asks_user && stopped_beside_working(agents, workspace) {
+        return Some(AgentStatus::Done);
+    }
+    // The panes whose subagents work, with everything above them.
+    let mut busy = HashSet::new();
+    for agent in here().filter(|agent| agent.agent_status == AgentStatus::Working) {
+        let mut parent = parent_pane(agent);
+        while let Some(pane) = parent.filter(|pane| busy.insert(*pane)) {
+            parent = here()
+                .find(|agent| agent.pane_id == pane)
+                .and_then(parent_pane);
+        }
+    }
+    sessions(agents, workspace)
+        .map(|agent| {
+            if !asks_user && busy.contains(agent.pane_id.as_str()) {
+                AgentStatus::Working
+            } else {
+                agent.agent_status
+            }
+        })
+        .max_by_key(|status| status_priority(*status))
+        // Subagents whose session is gone.
+        .or_else(|| {
+            here()
+                .map(|agent| agent.agent_status)
+                .max_by_key(|status| status_priority(*status))
+        })
+}
+
 /// The wait to show. A working agent hides it: nothing is waiting right now.
 /// A blocked agent needs the user, so it hides a wait on anything else.
 pub(super) fn shown_wait(workspace: &ClientShellWorkspace) -> Option<Wait<'_>> {
@@ -71,15 +147,17 @@ pub(super) fn waits_on_user(workspace: &ClientShellWorkspace) -> bool {
 
 /// The status glyph and colour of a workspace row, or its wait's.
 pub(super) fn workspace_indicator(
+    snapshot: &ClientShellSnapshot,
     workspace: &ClientShellWorkspace,
     status: crate::api::schema::AgentStatus,
     style: crate::config::StatusIndicatorStyle,
     palette: &Palette,
 ) -> (&'static str, ratatui::style::Color) {
     use crate::api::schema::AgentStatus;
-    let wait = (!matches!(status, AgentStatus::Working | AgentStatus::Blocked))
-        .then(|| shown_wait(workspace))
-        .flatten();
+    let wait = (!matches!(status, AgentStatus::Working | AgentStatus::Blocked)
+        && !stopped_beside_working(&snapshot.agents, workspace))
+    .then(|| shown_wait(workspace))
+    .flatten();
     match wait.map(|wait| wait.kind) {
         Some(WaitKind::Me) => ("?", palette.peach),
         Some(WaitKind::Other) => ("…", palette.blue),

@@ -93,6 +93,7 @@ pub(crate) fn render_collapsed_sidebar(
             number_style,
         );
         let indicator = super::super::workspace_wait::workspace_indicator(
+            snapshot,
             workspace,
             workspace.agent_status,
             config.status_indicators,
@@ -363,6 +364,7 @@ pub(crate) fn render_sidebar(
             buffer,
             rect,
             super::super::workspace_wait::workspace_indicator(
+                snapshot,
                 workspace,
                 status,
                 config.status_indicators,

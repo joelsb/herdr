@@ -152,6 +152,7 @@ pub(super) fn render_collapsed(
             }
             let stale = endpoint.status != ClientEndpointStatus::Online;
             let indicator = super::workspace_wait::workspace_indicator(
+                snapshot,
                 workspace,
                 workspace.agent_status,
                 config.status_indicators,
@@ -508,6 +509,7 @@ pub(super) fn render_expanded(
                     buffer,
                     nested,
                     super::workspace_wait::workspace_indicator(
+                        snapshot,
                         workspace,
                         status,
                         config.status_indicators,
