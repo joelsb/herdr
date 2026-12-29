@@ -2,7 +2,7 @@
 //! user form one group above every machine, any other wait stays in place.
 //! Both draw their mark where the status goes and the reason underneath.
 //!
-//! A wait is the workspace metadata tokens `waiting` (me, other or date),
+//! A wait is the workspace metadata tokens `waiting` (me, close, other or date),
 //! `waiting_for` and `waiting_why`, which the server already carries.
 
 use super::render::{display_width, put_right_text, put_text, workspace_entries};
@@ -13,10 +13,18 @@ use crate::protocol::ClientShellAgent;
 pub(super) enum WaitKind {
     /// The user has to answer.
     Me,
+    /// The session is finished, the user only has to close it.
+    Close,
     /// Somebody else has to answer.
     Other,
     /// Something is scheduled.
     Date,
+}
+
+impl WaitKind {
+    fn on_user(self) -> bool {
+        matches!(self, Self::Me | Self::Close)
+    }
 }
 
 pub(super) struct Wait<'a> {
@@ -36,6 +44,7 @@ impl<'a> Wait<'a> {
         Some(Self {
             kind: match get("waiting")? {
                 "me" => WaitKind::Me,
+                "close" => WaitKind::Close,
                 "other" => WaitKind::Other,
                 "date" => WaitKind::Date,
                 _ => return None,
@@ -98,8 +107,7 @@ pub(super) fn workspace_status(
     if here().any(|agent| agent.agent_status == AgentStatus::Blocked) {
         return Some(AgentStatus::Blocked);
     }
-    let asks_user =
-        Wait::from_tokens(&workspace.tokens).is_some_and(|wait| wait.kind == WaitKind::Me);
+    let asks_user = Wait::from_tokens(&workspace.tokens).is_some_and(|wait| wait.kind.on_user());
     if asks_user && stopped_beside_working(agents, workspace) {
         return Some(AgentStatus::Done);
     }
@@ -136,13 +144,18 @@ pub(super) fn shown_wait(workspace: &ClientShellWorkspace) -> Option<Wait<'_>> {
     use crate::api::schema::AgentStatus;
     Wait::from_tokens(&workspace.tokens).filter(|wait| match workspace.agent_status {
         AgentStatus::Working => false,
-        AgentStatus::Blocked => wait.kind == WaitKind::Me,
+        AgentStatus::Blocked => wait.kind.on_user(),
         _ => true,
     })
 }
 
 pub(super) fn waits_on_user(workspace: &ClientShellWorkspace) -> bool {
-    shown_wait(workspace).is_some_and(|wait| wait.kind == WaitKind::Me)
+    shown_wait(workspace).is_some_and(|wait| wait.kind.on_user())
+}
+
+/// Sorts the group on top: what needs an answer, then what only has to be closed.
+pub(super) fn only_to_close(workspace: &ClientShellWorkspace) -> bool {
+    shown_wait(workspace).is_some_and(|wait| wait.kind == WaitKind::Close)
 }
 
 /// The status glyph and colour of a workspace row, or its wait's.
@@ -160,6 +173,7 @@ pub(super) fn workspace_indicator(
     .flatten();
     match wait.map(|wait| wait.kind) {
         Some(WaitKind::Me) => ("?", palette.peach),
+        Some(WaitKind::Close) => ("■", palette.teal),
         Some(WaitKind::Other) => ("…", palette.blue),
         Some(WaitKind::Date) => ("@", palette.mauve),
         None => (status_icon(status, style), status_color(status, palette)),
@@ -168,7 +182,7 @@ pub(super) fn workspace_indicator(
 
 /// Workspaces for the group on top, folded worktree groups included.
 pub(super) fn group_entries(snapshot: &ClientShellSnapshot) -> Vec<WorkspaceEntry> {
-    snapshot
+    let mut entries: Vec<_> = snapshot
         .workspaces
         .iter()
         .enumerate()
@@ -179,7 +193,9 @@ pub(super) fn group_entries(snapshot: &ClientShellSnapshot) -> Vec<WorkspaceEntr
             last_child: false,
             wait_group: true,
         })
-        .collect()
+        .collect();
+    entries.sort_by_key(|entry| only_to_close(&snapshot.workspaces[entry.index]));
+    entries
 }
 
 /// The regular list without the workspaces shown on top. A worktree parent

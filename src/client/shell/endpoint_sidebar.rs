@@ -290,6 +290,15 @@ pub(super) fn render_expanded(
             );
         }
     }
+    rows.sort_by_key(|row| match row {
+        Row::Workspace { endpoint, entry } => state.endpoints[*endpoint]
+            .snapshot
+            .as_deref()
+            .is_some_and(|snapshot| {
+                super::workspace_wait::only_to_close(&snapshot.workspaces[entry.index])
+            }),
+        Row::Endpoint(_) => false,
+    });
     let waiting = rows.len();
     for (endpoint_index, endpoint) in state.endpoints.iter().enumerate() {
         rows.push(Row::Endpoint(endpoint_index));

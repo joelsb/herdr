@@ -590,3 +590,44 @@ fn workspace_status_tells_subagents_from_sessions() {
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
+
+/// A finished session that only has to be closed is listed with what waits on
+/// the user, under everything that needs an answer on any machine.
+#[test]
+fn sessions_to_close_come_after_what_needs_an_answer() {
+    use crate::client::endpoint::{ClientEndpointId, ClientEndpointStatus, SavedSshEndpoint};
+    const TO_CLOSE: &[(&str, &str)] = &[("waiting", "close"), ("waiting_why", "reply close")];
+
+    let mut local = minimal_sidebar_snapshot();
+    local.workspaces.extend([
+        waiting_workspace("ws_2", "finished", TO_CLOSE),
+        waiting_workspace("ws_3", "here", WAITS_ON_ME),
+    ]);
+    let mut state = minimal_client_shell_state();
+    state.set_snapshot(Box::new(local.clone()));
+    let lines = compose_minimal_sidebar_lines_from(&mut state, 106, 40);
+    let header = row_containing(&lines, "waiting on you (2)");
+    let finished = row_containing(&lines, "■ finished");
+    assert_eq!(row_containing(&lines, "? here"), header + 1);
+    assert!(finished > header + 1, "{lines:#?}");
+    assert!(lines[finished + 1].contains("reply close"), "{lines:#?}");
+
+    let profile = SavedSshEndpoint::new("ssh-joel", "ssh-joel", "main").expect("profile");
+    let remote_id = ClientEndpointId::Ssh(profile.id.clone());
+    let mut state = minimal_client_shell_state();
+    state.set_endpoint_catalog(&[profile]);
+    state.set_endpoint_status(&remote_id, ClientEndpointStatus::Online);
+    let mut remote = minimal_sidebar_snapshot();
+    remote.boot_id = "boot-remote".into();
+    remote
+        .workspaces
+        .push(waiting_workspace("ws_2", "far", WAITS_ON_ME));
+    state.set_endpoint_snapshot(&remote_id, Box::new(remote));
+    state.set_snapshot(Box::new(local));
+    let lines = compose_minimal_sidebar_lines_from(&mut state, 106, 40);
+    row_containing(&lines, "waiting on you (3)");
+    assert!(
+        row_containing(&lines, "? far") < row_containing(&lines, "■ finished"),
+        "{lines:#?}"
+    );
+}
