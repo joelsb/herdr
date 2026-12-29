@@ -523,7 +523,9 @@ impl ClientShellState {
             .hits
             .workspaces
             .iter()
-            .filter(|hit| hit.endpoint_id == self.active_endpoint_id && !hit.indented)
+            .filter(|hit| {
+                hit.endpoint_id == self.active_endpoint_id && !hit.indented && !hit.wait_group
+            })
             .filter(|hit| {
                 hit.group_toggle.as_ref().is_none_or(|(_, key)| {
                     snapshot
@@ -543,13 +545,13 @@ impl ClientShellState {
         let collapsed_groups = self
             .collapsed_groups_for_endpoint(&self.active_endpoint_id)
             .unwrap_or(&empty_collapsed_groups);
-        let entries = render::workspace_entries(snapshot, collapsed_groups);
+        let entries = super::workspace_wait::remaining_entries(snapshot, collapsed_groups);
         let last_hit = self
             .hits
             .workspaces
             .iter()
             .rev()
-            .find(|hit| hit.endpoint_id == self.active_endpoint_id)?;
+            .find(|hit| hit.endpoint_id == self.active_endpoint_id && !hit.wait_group)?;
         let last_position = entries.iter().position(|entry| {
             snapshot
                 .workspaces
@@ -2106,6 +2108,7 @@ impl ClientShellState {
                     .map(|hit| ClientWorkspacePress {
                         endpoint_id: hit.endpoint_id.clone(),
                         workspace_id: hit.workspace_id.clone(),
+                        wait_group: hit.wait_group,
                         start_column: mouse.column,
                         start_row: mouse.row,
                     });

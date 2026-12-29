@@ -1,0 +1,453 @@
+/// A minimal composed sidebar fixture: one workspace, one tab, one pane,
+/// no agents. Enough to render both sidebar headers and the workspace
+/// footer without the nesting test's extra agent rows getting in the way.
+fn minimal_sidebar_snapshot() -> crate::protocol::ClientShellSnapshot {
+    use crate::protocol::{
+        ClientShellPane, ClientShellSnapshot, ClientShellTab, ClientShellWorkspace,
+    };
+    ClientShellSnapshot {
+        boot_id: "boot-1".into(),
+        revision: 1,
+        config_diagnostic: None,
+        product_announcement: None,
+        update_available: None,
+        update_install_command: "herdr update".into(),
+        server_keybindings_toml: None,
+        latest_release_notes_available: false,
+        integration_updates_available: false,
+        worktree_directory: "/tmp/herdr-worktrees".into(),
+        release_notes: None,
+        focused_workspace_id: Some("ws_1".into()),
+        focused_tab_id: Some("tab_1".into()),
+        focused_pane_id: Some("pane_1".into()),
+        tab_bar_right: Vec::new(),
+        tab_bar_right_separator: " ".into(),
+        agent_view_label: None,
+        agent_order: Vec::new(),
+        workspaces: vec![ClientShellWorkspace {
+            workspace_id: "ws_1".into(),
+            active_tab_id: "tab_1".into(),
+            new_workspace_cwd: "/repo".into(),
+            number: 1,
+            label: "client-shell".into(),
+            custom_label: false,
+            branch: Some("main".into()),
+            git_ahead_behind: None,
+            tokens: Vec::new(),
+            worktree: None,
+            focused: true,
+            agent_status: crate::api::schema::AgentStatus::Idle,
+        }],
+        tabs: vec![ClientShellTab {
+            tab_id: "tab_1".into(),
+            workspace_id: "ws_1".into(),
+            number: 1,
+            label: "1".into(),
+            custom_label: false,
+            zoomed: false,
+            focused: true,
+            agent_status: crate::api::schema::AgentStatus::Idle,
+        }],
+        panes: vec![ClientShellPane {
+            pane_id: "pane_1".into(),
+            workspace_id: "ws_1".into(),
+            tab_id: "tab_1".into(),
+            label: None,
+            cwd: Some("/repo".into()),
+            foreground_cwd: Some("/repo".into()),
+            focused: true,
+            right_click_passthrough: false,
+        }],
+        agents: Vec::new(),
+        commands: Vec::new(),
+    }
+}
+
+fn minimal_client_shell_state() -> super::super::ClientShellState {
+    let mut state = super::super::ClientShellState::new(
+        super::super::ClientShellConfig::from_config(&crate::config::Config::default()),
+    );
+    state.set_snapshot(Box::new(minimal_sidebar_snapshot()));
+
+    let surface_buffer = ratatui::buffer::Buffer::with_lines(["LIVE", "PANE"]);
+    state.set_pane_surface(crate::protocol::PaneSurfaceFrame {
+        boot_id: "boot-1".into(),
+        projection_revision: 1,
+        surface_revision: 1,
+        frame: crate::protocol::FrameData::from_ratatui_buffer_with_hyperlinks(
+            &surface_buffer,
+            Some(crate::protocol::CursorState {
+                x: 1,
+                y: 1,
+                visible: true,
+                shape: 2,
+            }),
+            &[],
+        ),
+        panes: vec![crate::protocol::PaneSurfacePane {
+            pane_id: "pane_1".into(),
+            content_revision: 0,
+            rect: crate::protocol::SurfaceRect {
+                x: 0,
+                y: 0,
+                width: 4,
+                height: 2,
+            },
+            inner_rect: crate::protocol::SurfaceRect {
+                x: 0,
+                y: 0,
+                width: 4,
+                height: 2,
+            },
+            scrollbar_rect: None,
+            scroll: None,
+            focused: true,
+            mouse_reporting: false,
+            sgr_pixel_mouse: false,
+            alternate_screen_active: false,
+            pixel_width: 0,
+            pixel_height: 0,
+        }],
+        splits: Vec::new(),
+        popup: None,
+        graphics: crate::protocol::SurfaceGraphicsScene::default(),
+    });
+    state
+}
+
+fn compose_minimal_sidebar_lines_from(
+    state: &mut super::super::ClientShellState,
+    cols: u16,
+    rows: u16,
+) -> Vec<String> {
+    let frame = state.compose(cols, rows).expect("sidebar frame");
+    frame
+        .cells
+        .chunks(frame.width as usize)
+        .map(|row| {
+            row.iter()
+                .map(|cell| cell.symbol.as_str())
+                .collect::<String>()
+        })
+        .collect::<Vec<_>>()
+}
+
+/// One idle workspace carrying the given wait tokens.
+fn waiting_workspace(
+    id: &str,
+    label: &str,
+    tokens: &[(&str, &str)],
+) -> crate::protocol::ClientShellWorkspace {
+    let mut workspace = minimal_sidebar_snapshot().workspaces.remove(0);
+    workspace.workspace_id = id.into();
+    workspace.label = label.into();
+    workspace.custom_label = true;
+    workspace.branch = None;
+    workspace.focused = false;
+    workspace.tokens = tokens
+        .iter()
+        .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
+        .collect();
+    workspace
+}
+
+const WAITS_ON_ME: &[(&str, &str)] = &[("waiting", "me"), ("waiting_why", "send the note?")];
+
+fn row_containing(lines: &[String], needle: &str) -> usize {
+    let rows = lines
+        .iter()
+        .enumerate()
+        .filter(|(_, line)| line.contains(needle))
+        .map(|(row, _)| row)
+        .collect::<Vec<_>>();
+    assert_eq!(rows.len(), 1, "{needle:?} must be drawn once: {lines:#?}");
+    rows[0]
+}
+
+fn mouse(
+    kind: crossterm::event::MouseEventKind,
+    column: u16,
+    row: usize,
+) -> Vec<crate::raw_input::RawInputEvent> {
+    vec![crate::raw_input::RawInputEvent::Mouse(
+        crossterm::event::MouseEvent {
+            kind,
+            column,
+            row: row as u16,
+            modifiers: crossterm::event::KeyModifiers::NONE,
+        },
+    )]
+}
+
+/// a workspace waiting on the user moves to a group on top; one
+/// waiting on somebody else stays in place with its reason underneath; a
+/// working agent hides the wait without deleting it.
+#[test]
+fn waiting_workspaces_group_on_top_or_show_their_reason() {
+    let mut snapshot = minimal_sidebar_snapshot();
+    snapshot.workspaces.extend([
+        waiting_workspace(
+            "ws_2",
+            "outbrink",
+            &[
+                ("waiting", "other"),
+                ("waiting_for", "Saul"),
+                ("waiting_why", "exact error"),
+            ],
+        ),
+        waiting_workspace("ws_3", "send-note", WAITS_ON_ME),
+    ]);
+    let mut state = minimal_client_shell_state();
+    state.set_snapshot(Box::new(snapshot.clone()));
+    let lines = compose_minimal_sidebar_lines_from(&mut state, 106, 40);
+    let header = row_containing(&lines, "waiting on you (1)");
+    assert_eq!(row_containing(&lines, "? send-note"), header + 1);
+    assert!(row_containing(&lines, "client-shell") > header + 1);
+    let other = row_containing(&lines, "… outbrink");
+    assert!(lines[other + 1].contains("Saul: exact error"), "{lines:#?}");
+
+    snapshot.workspaces[2].agent_status = crate::api::schema::AgentStatus::Working;
+    state.set_snapshot(Box::new(snapshot));
+    let lines = compose_minimal_sidebar_lines_from(&mut state, 106, 40);
+    assert!(!lines.iter().any(|line| line.contains("waiting on you")));
+    assert!(row_containing(&lines, "send-note") > row_containing(&lines, "outbrink"));
+}
+
+/// a worktree child that moves up leaves a closed tree behind,
+/// and is still listed on top when its group is folded.
+#[test]
+fn waiting_worktree_child_leaves_its_group() {
+    let worktree = |linked| {
+        Some(crate::protocol::ClientShellWorktree {
+            key: "repo".into(),
+            label: "repo".into(),
+            is_linked_worktree: linked,
+        })
+    };
+    let mut snapshot = minimal_sidebar_snapshot();
+    let mut parent = waiting_workspace("ws_2", "parent-repo", &[]);
+    parent.worktree = worktree(false);
+    let mut first = waiting_workspace("ws_3", "first-child", &[]);
+    first.worktree = worktree(true);
+    let mut second = waiting_workspace("ws_4", "second-child", WAITS_ON_ME);
+    second.worktree = worktree(true);
+    snapshot.workspaces.extend([parent, first, second]);
+    let mut state = minimal_client_shell_state();
+    state.set_snapshot(Box::new(snapshot));
+    let lines = compose_minimal_sidebar_lines_from(&mut state, 106, 40);
+    assert_eq!(
+        row_containing(&lines, "? second-child"),
+        row_containing(&lines, "waiting on you (1)") + 1
+    );
+    row_containing(&lines, "└─ ○ first-child");
+}
+
+/// an agent stopped on a prompt needs the user now, whatever
+/// else the workspace was waiting for.
+#[test]
+fn waiting_never_hides_a_blocked_agent() {
+    let mut snapshot = minimal_sidebar_snapshot();
+    let other = &[("waiting", "other"), ("waiting_for", "Saul")];
+    snapshot.workspaces.extend([
+        waiting_workspace("ws_2", "outbrink", other),
+        waiting_workspace("ws_3", "send-note", WAITS_ON_ME),
+    ]);
+    for workspace in &mut snapshot.workspaces[1..] {
+        workspace.agent_status = crate::api::schema::AgentStatus::Blocked;
+    }
+    let mut state = minimal_client_shell_state();
+    state.set_snapshot(Box::new(snapshot));
+    let lines = compose_minimal_sidebar_lines_from(&mut state, 106, 40);
+    assert!(!lines
+        .iter()
+        .any(|line| line.contains('…') || line.contains("Saul")));
+    let mine = row_containing(&lines, "send-note");
+    assert_eq!(mine, row_containing(&lines, "waiting on you (1)") + 1);
+    assert!(!lines[mine].contains('?'), "{lines:#?}");
+}
+
+/// a waiting worktree parent keeps its row, its fold toggle and
+/// its drag handle in the list, also while folded; a waiting last child
+/// still leaves a place to drop at the end.
+#[test]
+fn waiting_worktree_group_folds_and_reorders() {
+    use crossterm::event::{MouseButton, MouseEventKind};
+    let member = |id: &str, label: &str, tokens: &[(&str, &str)], linked| {
+        let mut workspace = waiting_workspace(id, label, tokens);
+        workspace.worktree = Some(crate::protocol::ClientShellWorktree {
+            key: "repo".into(),
+            label: "repo".into(),
+            is_linked_worktree: linked,
+        });
+        workspace
+    };
+    let state_with = |parent: &[(&str, &str)], child: &[(&str, &str)]| {
+        let mut snapshot = minimal_sidebar_snapshot();
+        snapshot.workspaces.extend([
+            member("ws_2", "parent-repo", parent, false),
+            member("ws_3", "first-child", &[], true),
+            member("ws_4", "second-child", child, true),
+        ]);
+        let mut state = minimal_client_shell_state();
+        state.set_snapshot(Box::new(snapshot));
+        state
+    };
+    let drag = |state: &mut super::super::ClientShellState, from: usize, to: usize| {
+        let mut outcome =
+            state.handle_raw_events(mouse(MouseEventKind::Down(MouseButton::Left), 5, from));
+        for event in [
+            MouseEventKind::Drag(MouseButton::Left),
+            MouseEventKind::Up(MouseButton::Left),
+        ] {
+            let next = state.handle_raw_events(mouse(event, 5, to));
+            outcome.actions.extend(next.actions);
+        }
+        format!("{:?}", outcome.actions)
+    };
+
+    let mut state = state_with(&[], WAITS_ON_ME);
+    let lines = compose_minimal_sidebar_lines_from(&mut state, 106, 40);
+    let from = row_containing(&lines, "client-shell");
+    let end = row_containing(&lines, "first-child") + 1;
+    let moved = drag(&mut state, from, end);
+    assert!(moved.contains("WorkspaceMove"), "{moved}");
+
+    let mut state = state_with(WAITS_ON_ME, &[]);
+    let lines = compose_minimal_sidebar_lines_from(&mut state, 106, 40);
+    let rows = |lines: &[String]| {
+        (0..lines.len())
+            .filter(|row| lines[*row].contains("parent-repo"))
+            .collect::<Vec<_>>()
+    };
+    let parents = rows(&lines);
+    assert_eq!(parents.len(), 2, "{lines:#?}");
+    let top = row_containing(&lines, "client-shell");
+    assert_eq!(drag(&mut state, parents[0], top).matches("Move").count(), 0);
+    let moved = drag(&mut state, parents[1], top);
+    assert!(moved.contains("WorkspaceMove"), "{moved}");
+
+    let mut state = state_with(WAITS_ON_ME, &[]);
+    let lines = compose_minimal_sidebar_lines_from(&mut state, 106, 40);
+    let parent = rows(&lines)[1];
+    let toggle = lines[parent]
+        .chars()
+        .position(|c| c == '▾')
+        .expect("toggle");
+    state.handle_raw_events(mouse(
+        MouseEventKind::Down(MouseButton::Left),
+        toggle as u16,
+        parent,
+    ));
+    let lines = compose_minimal_sidebar_lines_from(&mut state, 106, 40);
+    assert!(!lines.iter().any(|line| line.contains("first-child")));
+    let parents = rows(&lines);
+    assert_eq!(parents.len(), 2, "{lines:#?}");
+    assert!(lines[parents[1]].contains('▸'), "{lines:#?}");
+}
+
+/// with several machines the group collects every machine's
+/// waits, names the machine, and a click goes to the machine that owns it.
+#[test]
+fn waiting_group_spans_machines_and_routes_clicks() {
+    use crate::client::endpoint::{ClientEndpointId, ClientEndpointStatus, SavedSshEndpoint};
+    use crossterm::event::{MouseButton, MouseEventKind};
+
+    let profile = SavedSshEndpoint::new("ssh-joel", "ssh-joel", "main").expect("profile");
+    let remote_id = ClientEndpointId::Ssh(profile.id.clone());
+    let mut state = minimal_client_shell_state();
+    state.set_endpoint_catalog(&[profile]);
+    state.set_endpoint_status(&remote_id, ClientEndpointStatus::Online);
+    let mut remote = minimal_sidebar_snapshot();
+    remote.boot_id = "boot-remote".into();
+    remote.workspaces[0].label = "remote-shell".into();
+    remote
+        .workspaces
+        .push(waiting_workspace("ws_2", "send-note", WAITS_ON_ME));
+    state.set_endpoint_snapshot(&remote_id, Box::new(remote));
+
+    let lines = compose_minimal_sidebar_lines_from(&mut state, 106, 40);
+    let row = row_containing(&lines, "? send-note");
+    assert_eq!(row, row_containing(&lines, "waiting on you (1)") + 1);
+    assert!(lines[row].contains("ssh-joel"), "{lines:#?}");
+    assert!(row < row_containing(&lines, "▾ Local"));
+
+    state.handle_raw_events(mouse(MouseEventKind::Down(MouseButton::Left), 5, row));
+    let outcome = state.handle_raw_events(mouse(MouseEventKind::Up(MouseButton::Left), 5, row));
+    assert!(
+        outcome.actions.iter().any(|action| matches!(
+            action,
+            super::super::ClientShellAction::ActivateEndpoint {
+                endpoint_id,
+                target: Some(super::super::ClientEndpointFocusTarget::Workspace(id)),
+            } if endpoint_id == &remote_id && id == "ws_2"
+        )),
+        "the click must open the workspace on its own machine"
+    );
+}
+
+/// The reason sits under the name in the list on top and in place, on two
+/// lines at most, and says nothing else.
+#[test]
+fn waiting_reason_wraps_to_two_lines_under_the_name() {
+    let long = "old sessions: fix first, delete now, or keep every one of them";
+    let mut snapshot = minimal_sidebar_snapshot();
+    snapshot.workspaces.extend([
+        waiting_workspace(
+            "ws_2",
+            "memory",
+            &[("waiting", "me"), ("waiting_why", long)],
+        ),
+        waiting_workspace(
+            "ws_3",
+            "book-meeting",
+            &[
+                ("waiting", "other"),
+                ("waiting_for", "Dina, Kelson, Maria, Patricia"),
+            ],
+        ),
+        waiting_workspace(
+            "ws_4",
+            "single-word",
+            &[
+                ("waiting", "date"),
+                ("waiting_for", "abcdefghijklmnopqrstuvwxyz0123456789"),
+            ],
+        ),
+    ]);
+    let mut state = minimal_client_shell_state();
+    state.set_snapshot(Box::new(snapshot));
+    let lines = compose_minimal_sidebar_lines_from(&mut state, 106, 40);
+
+    let mine = row_containing(&lines, "? memory");
+    let text = |row: usize| {
+        lines[row]
+            .split('│')
+            .next()
+            .unwrap_or_default()
+            .trim()
+            .to_owned()
+    };
+    assert!(text(mine + 1).starts_with("old sessions"), "{lines:#?}");
+    assert!(
+        text(mine + 2).ends_with('…'),
+        "a third line is cut: {lines:#?}"
+    );
+    assert!(
+        long.starts_with(&format!(
+            "{} {}",
+            text(mine + 1),
+            text(mine + 2).trim_end_matches('…').trim_end()
+        )),
+        "no word is lost at the break: {lines:#?}"
+    );
+    assert_eq!(text(mine + 3), "", "{lines:#?}");
+
+    let other = row_containing(&lines, "… book-meeting");
+    assert_eq!(
+        format!("{} {}", text(other + 1), text(other + 2)),
+        "Dina, Kelson, Maria, Patricia"
+    );
+    let date = row_containing(&lines, "@ single-word");
+    assert!(text(date + 1).starts_with("abcdef"), "{lines:#?}");
+    assert!(!text(date + 2).is_empty(), "{lines:#?}");
+}
