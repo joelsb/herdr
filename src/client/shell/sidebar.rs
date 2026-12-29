@@ -261,6 +261,12 @@ pub(crate) fn render_sidebar(
                         workspace,
                         displayed_workspace_status(snapshot, workspace, state.collapsed_groups),
                         entry,
+                        super::super::workspace_wait::selected(
+                            state.selected_workspace_id,
+                            state.active_endpoint_id,
+                            state.active_endpoint_id,
+                            workspace,
+                        ),
                         body.width.saturating_sub(1),
                         &config.spaces,
                     )
@@ -330,6 +336,12 @@ pub(crate) fn render_sidebar(
             workspace,
             status,
             entry,
+            super::super::workspace_wait::selected(
+                state.selected_workspace_id,
+                state.active_endpoint_id,
+                state.active_endpoint_id,
+                workspace,
+            ),
             body.width.saturating_sub(1),
             &config.spaces,
         );
@@ -719,6 +731,7 @@ pub(in crate::client::shell) fn workspace_rows(
     workspace: &ClientShellWorkspace,
     status: crate::api::schema::AgentStatus,
     entry: &WorkspaceEntry,
+    selected: bool,
     width: u16,
     config: &SpacesSidebarConfig,
 ) -> Vec<Vec<crate::ui::ResolvedToken>> {
@@ -746,7 +759,7 @@ pub(in crate::client::shell) fn workspace_rows(
     );
     // What render_workspace_rows leaves for text below the first row.
     let text_width = width.saturating_sub(if indented { 8 } else { 3 } + 2);
-    super::super::workspace_wait::decorate_rows(workspace, entry, text_width, &mut rows);
+    super::super::workspace_wait::decorate_rows(workspace, entry, selected, text_width, &mut rows);
     rows
 }
 

@@ -151,6 +151,14 @@ fn waiting_workspace(
     workspace
 }
 
+/// Opens a workspace, as the server reports it.
+fn focus(snapshot: &mut crate::protocol::ClientShellSnapshot, id: &str) {
+    snapshot.focused_workspace_id = Some(id.into());
+    for workspace in &mut snapshot.workspaces {
+        workspace.focused = workspace.workspace_id == id;
+    }
+}
+
 const WAITS_ON_ME: &[(&str, &str)] = &[("waiting", "me"), ("waiting_why", "send the note?")];
 
 fn row_containing(lines: &[String], needle: &str) -> usize {
@@ -203,8 +211,19 @@ fn waiting_workspaces_group_on_top_or_show_their_reason() {
     let header = row_containing(&lines, "waiting on you (1)");
     assert_eq!(row_containing(&lines, "? send-note"), header + 1);
     assert!(row_containing(&lines, "client-shell") > header + 1);
+    row_containing(&lines, "… outbrink");
+    assert!(
+        !lines
+            .iter()
+            .any(|line| line.contains("exact error") || line.contains("send the note?")),
+        "only the open workspace says why: {lines:#?}"
+    );
+    focus(&mut snapshot, "ws_2");
+    state.set_snapshot(Box::new(snapshot.clone()));
+    let lines = compose_minimal_sidebar_lines_from(&mut state, 106, 40);
     let other = row_containing(&lines, "… outbrink");
     assert!(lines[other + 1].contains("Saul: exact error"), "{lines:#?}");
+    assert!(!lines.iter().any(|line| line.contains("send the note?")));
 
     snapshot.workspaces[2].agent_status = crate::api::schema::AgentStatus::Working;
     state.set_snapshot(Box::new(snapshot));
@@ -426,11 +445,12 @@ fn waiting_reason_wraps_to_two_lines_under_the_name() {
         ),
     ]);
     let mut state = minimal_client_shell_state();
-    state.set_snapshot(Box::new(snapshot));
-    let lines = compose_minimal_sidebar_lines_from(&mut state, 106, 40);
-
-    let mine = row_containing(&lines, "? memory");
-    let text = |row: usize| {
+    let mut open = |id: &str| {
+        focus(&mut snapshot, id);
+        state.set_snapshot(Box::new(snapshot.clone()));
+        compose_minimal_sidebar_lines_from(&mut state, 106, 40)
+    };
+    let text = |lines: &[String], row: usize| {
         lines[row]
             .split('│')
             .next()
@@ -438,29 +458,37 @@ fn waiting_reason_wraps_to_two_lines_under_the_name() {
             .trim()
             .to_owned()
     };
-    assert!(text(mine + 1).starts_with("old sessions"), "{lines:#?}");
+
+    let lines = open("ws_2");
+    let mine = row_containing(&lines, "? memory");
     assert!(
-        text(mine + 2).ends_with('…'),
+        text(&lines, mine + 1).starts_with("old sessions"),
+        "{lines:#?}"
+    );
+    assert!(
+        text(&lines, mine + 2).ends_with('…'),
         "a third line is cut: {lines:#?}"
     );
     assert!(
         long.starts_with(&format!(
             "{} {}",
-            text(mine + 1),
-            text(mine + 2).trim_end_matches('…').trim_end()
+            text(&lines, mine + 1),
+            text(&lines, mine + 2).trim_end_matches('…').trim_end()
         )),
         "no word is lost at the break: {lines:#?}"
     );
-    assert_eq!(text(mine + 3), "", "{lines:#?}");
+    assert_eq!(text(&lines, mine + 3), "", "{lines:#?}");
 
+    let lines = open("ws_3");
     let other = row_containing(&lines, "… book-meeting");
     assert_eq!(
-        format!("{} {}", text(other + 1), text(other + 2)),
+        format!("{} {}", text(&lines, other + 1), text(&lines, other + 2)),
         "Dina, Kelson, Maria, Patricia"
     );
+    let lines = open("ws_4");
     let date = row_containing(&lines, "@ single-word");
-    assert!(text(date + 1).starts_with("abcdef"), "{lines:#?}");
-    assert!(!text(date + 2).is_empty(), "{lines:#?}");
+    assert!(text(&lines, date + 1).starts_with("abcdef"), "{lines:#?}");
+    assert!(!text(&lines, date + 2).is_empty(), "{lines:#?}");
 }
 
 /// `(pane, parent pane, status)` of each agent, and the wait: what the
@@ -610,7 +638,6 @@ fn sessions_to_close_come_after_what_needs_an_answer() {
     let finished = row_containing(&lines, "■ finished");
     assert_eq!(row_containing(&lines, "? here"), header + 1);
     assert!(finished > header + 1, "{lines:#?}");
-    assert!(lines[finished + 1].contains("reply close"), "{lines:#?}");
 
     let profile = SavedSshEndpoint::new("ssh-joel", "ssh-joel", "main").expect("profile");
     let remote_id = ClientEndpointId::Ssh(profile.id.clone());
@@ -630,4 +657,47 @@ fn sessions_to_close_come_after_what_needs_an_answer() {
         row_containing(&lines, "? far") < row_containing(&lines, "■ finished"),
         "{lines:#?}"
     );
+}
+
+/// Every machine has a workspace of its own open, but only the one on screen
+/// says why it waits. While the user walks the list, it is the row he is on.
+#[test]
+fn only_the_selected_workspace_says_why() {
+    use crate::client::endpoint::{ClientEndpointId, ClientEndpointStatus, SavedSshEndpoint};
+
+    let profile = SavedSshEndpoint::new("ssh-joel", "ssh-joel", "main").expect("profile");
+    let remote_id = ClientEndpointId::Ssh(profile.id.clone());
+    let mut state = minimal_client_shell_state();
+    state.set_endpoint_catalog(&[profile]);
+    state.set_endpoint_status(&remote_id, ClientEndpointStatus::Online);
+    let mut remote = minimal_sidebar_snapshot();
+    remote.boot_id = "boot-remote".into();
+    remote.workspaces.push(waiting_workspace(
+        "ws_2",
+        "far",
+        &[("waiting", "me"), ("waiting_why", "far reason")],
+    ));
+    focus(&mut remote, "ws_2");
+    state.set_endpoint_snapshot(&remote_id, Box::new(remote));
+    let mut local = minimal_sidebar_snapshot();
+    local.workspaces.push(waiting_workspace(
+        "ws_9",
+        "here",
+        &[("waiting", "me"), ("waiting_why", "here reason")],
+    ));
+    focus(&mut local, "ws_9");
+    state.set_snapshot(Box::new(local));
+
+    let lines = compose_minimal_sidebar_lines_from(&mut state, 106, 40);
+    let here = row_containing(&lines, "? here");
+    assert!(lines[here + 1].contains("here reason"), "{lines:#?}");
+    assert_eq!(row_containing(&lines, "? far"), here + 2, "{lines:#?}");
+    assert!(!lines.iter().any(|line| line.contains("far reason")));
+
+    state.mode = super::super::ClientShellMode::Navigate;
+    state.navigate_workspace_id = state.navigation_target(&remote_id, "ws_2");
+    let lines = compose_minimal_sidebar_lines_from(&mut state, 106, 40);
+    let far = row_containing(&lines, "? far");
+    assert!(lines[far + 1].contains("far reason"), "{lines:#?}");
+    assert!(!lines.iter().any(|line| line.contains("here reason")));
 }

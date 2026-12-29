@@ -1,6 +1,7 @@
 //! Who or what a workspace waits for, as the sidebar shows it: waits on the
 //! user form one group above every machine, any other wait stays in place.
-//! Both draw their mark where the status goes and the reason underneath.
+//! Both draw their mark where the status goes, and the reason underneath while
+//! the workspace is selected.
 //!
 //! A wait is the workspace metadata tokens `waiting` (me, close, other or date),
 //! `waiting_for` and `waiting_why`, which the server already carries.
@@ -217,11 +218,26 @@ pub(super) fn remaining_entries(
     kept
 }
 
-/// Puts the wait's reason under the workspace name. `width` is what the row's
+/// Whether the user is on this workspace: the row he walks to in the list, or
+/// else the workspace open on screen. Each machine has an open one of its own.
+pub(super) fn selected(
+    walked_to: Option<&WorkspaceNavigationTarget>,
+    active_endpoint: &ClientEndpointId,
+    endpoint: &ClientEndpointId,
+    workspace: &ClientShellWorkspace,
+) -> bool {
+    match walked_to {
+        Some(target) => target.matches(endpoint, &workspace.workspace_id),
+        None => workspace.focused && endpoint == active_endpoint,
+    }
+}
+
+/// Puts the wait's reason under the name of the selected workspace. `width` is what the row's
 /// text can take. The list on top shows nothing but the name and the reason.
 pub(super) fn decorate_rows(
     workspace: &ClientShellWorkspace,
     entry: &WorkspaceEntry,
+    selected: bool,
     width: u16,
     rows: &mut Vec<Vec<crate::ui::ResolvedToken>>,
 ) {
@@ -233,6 +249,7 @@ pub(super) fn decorate_rows(
     }
     let lines = wait
         .reason()
+        .filter(|_| selected)
         .map_or_else(Vec::new, |reason| reason_lines(&reason, width));
     let below_name = rows.len().min(1);
     rows.splice(

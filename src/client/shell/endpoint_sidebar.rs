@@ -350,6 +350,12 @@ pub(super) fn render_expanded(
                                     collapsed_groups,
                                 ),
                                 entry,
+                                super::workspace_wait::selected(
+                                    state.selected_workspace_id,
+                                    state.active_endpoint_id,
+                                    &endpoint.endpoint_id,
+                                    workspace,
+                                ),
                                 (body.width.saturating_sub(1)).saturating_sub(row_indent(entry)),
                                 &config.spaces,
                             )
@@ -486,6 +492,12 @@ pub(super) fn render_expanded(
                     workspace,
                     status,
                     entry,
+                    super::workspace_wait::selected(
+                        state.selected_workspace_id,
+                        state.active_endpoint_id,
+                        &endpoint.endpoint_id,
+                        workspace,
+                    ),
                     (body.width.saturating_sub(1)).saturating_sub(row_indent(entry)),
                     &config.spaces,
                 );
