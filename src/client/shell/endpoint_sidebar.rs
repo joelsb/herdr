@@ -514,7 +514,8 @@ pub(super) fn render_expanded(
                         palette,
                     ),
                     entry,
-                    entry.wait_group.then_some(endpoint.label.as_str()),
+                    (entry.wait_group && !endpoint.endpoint_id.is_local())
+                        .then_some(endpoint.label.as_str()),
                     tokens,
                     endpoint_active && workspace.focused,
                     selected,

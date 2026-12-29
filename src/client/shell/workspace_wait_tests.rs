@@ -364,10 +364,21 @@ fn waiting_group_spans_machines_and_routes_clicks() {
         .workspaces
         .push(waiting_workspace("ws_2", "send-note", WAITS_ON_ME));
     state.set_endpoint_snapshot(&remote_id, Box::new(remote));
+    let mut local = minimal_sidebar_snapshot();
+    local
+        .workspaces
+        .push(waiting_workspace("ws_9", "here", WAITS_ON_ME));
+    state.set_snapshot(Box::new(local));
 
     let lines = compose_minimal_sidebar_lines_from(&mut state, 106, 40);
     let row = row_containing(&lines, "? send-note");
-    assert_eq!(row, row_containing(&lines, "waiting on you (1)") + 1);
+    let here = row_containing(&lines, "? here");
+    assert_eq!(here, row_containing(&lines, "waiting on you (2)") + 1);
+    assert!(here < row, "{lines:#?}");
+    assert!(
+        !lines[here].contains("Local"),
+        "only another machine is named: {lines:#?}"
+    );
     assert!(lines[row].contains("ssh-joel"), "{lines:#?}");
     assert!(row < row_containing(&lines, "▾ Local"));
 
